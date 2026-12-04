@@ -8,7 +8,7 @@ locale, zéro compte, zéro publicité. Le nom est le jeu de mot : **onze heure*
 (`11:01`, `11:02`, …).
 
 - **Web** : https://music.chorizo.dpdns.org (tunnel Cloudflare → serveur local)
-- **Réseau local** : http://192.168.1.193:3300
+- **Réseau local** : http://192.168.1.193:3300 (et :6767, même application)
 - **Android** : APK signé, mise à jour automatique depuis les releases GitHub
 - **Serveur** : Debian, `/home/tear/onze-heure`, service systemd utilisateur
 
@@ -70,7 +70,10 @@ journalctl --user -u onze-heure -f
 | GET | `/stream/<id>` | audio, supporte `Range` (seek) |
 | GET | `/cover/<id>.jpg` | pochette extraite |
 
-Variables d'environnement : `PORT` (3300), `MUSIC_DIRS` (séparés par `:`),
+Le serveur écoute sur **6767** (cible du tunnel Cloudflare) et **3300** (secours
+sur le réseau local), en IPv4 et IPv6 — cloudflared résout `localhost` en `::1`.
+
+Variables d'environnement : `PORTS` (`6767,3300`), `MUSIC_DIRS` (séparés par `:`),
 `SCAN_INTERVAL_MS`, `WEB_DIR`, `DATA_DIR`.
 
 ## Tunnel Cloudflare
@@ -82,19 +85,25 @@ sudo cloudflared service install <token>     # variante root, non utilisée ici
 systemctl --user status cloudflared-musique  # variante en place
 ```
 
-`music.chorizo.dpdns.org` n'existait pas encore dans la zone : le jeton du tunnel
-ne permet pas de créer le DNS. Il faut un jeton d'API Cloudflare
+Le tunnel `cf98c637-3879-41b9-a889-f1ff516e841d` est configuré côté Cloudflare
+avec la route `music.chorizo.dpdns.org → http://localhost:6767` ; le serveur
+doit donc écouter sur 6767 (c'est le cas). Vérification :
+
+```bash
+curl -s https://music.chorizo.dpdns.org/health
+```
+
+Si un jour le DNS ou la route disparaît, il faut un jeton d'API Cloudflare
 (droits `Zone:DNS:Edit` + `Account:Cloudflare Tunnel:Edit`) :
 
 ```bash
 CF_API_TOKEN=xxxxx node deploy/setup-cloudflare.mjs
 ```
 
-Le script crée le CNAME `music` vers `<tunnel-id>.cfargotunnel.com` et publie la
-route `music.chorizo.dpdns.org → http://127.0.0.1:3300` dans la configuration du
-tunnel. Sinon, à la main : Zero Trust → Networks → Tunnels → tunnel
+Le script crée le CNAME `music` vers `<tunnel-id>.cfargotunnel.com` et republie
+la route d'ingress. À la main : Zero Trust → Networks → Tunnels → tunnel
 `cf98c637-…` → *Public hostname* → `music.chorizo.dpdns.org`, service
-`http://127.0.0.1:3300` (le DNS se crée tout seul).
+`http://localhost:6767` (le DNS se crée tout seul).
 
 ## Application Android
 

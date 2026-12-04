@@ -13,7 +13,7 @@
 const TOKEN = process.env.CF_API_TOKEN;
 const ZONE_NAME = process.env.ZONE_NAME || 'chorizo.dpdns.org';
 const HOSTNAME = process.env.HOSTNAME || 'music.chorizo.dpdns.org';
-const SERVICE = process.env.SERVICE || 'http://127.0.0.1:3300';
+const SERVICE = process.env.SERVICE || 'http://localhost:6767';
 const TUNNEL_ID = process.env.TUNNEL_ID || 'cf98c637-3879-41b9-a889-f1ff516e841d';
 const ACCOUNT_ID = process.env.CF_ACCOUNT_ID || '709e62028cd536db9da66f04333f4370';
 

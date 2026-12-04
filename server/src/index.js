@@ -9,8 +9,15 @@ import { scanLibrary, AUDIO_MIME } from './scan.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-const PORT = Number(process.env.PORT || 3300);
-const HOST = process.env.HOST || '0.0.0.0';
+// Ports d'écoute : 6767 est la cible configurée dans le tunnel Cloudflare,
+// 3300 reste le port historique utilisé par l'application Android en secours.
+const PORTS = (process.env.PORTS || process.env.PORT || '6767,3300')
+  .split(',')
+  .map((value) => Number.parseInt(value.trim(), 10))
+  .filter((value) => Number.isFinite(value) && value > 0);
+// Vide = écoute sur toutes les interfaces en IPv4 *et* IPv6 (cloudflared
+// résout « localhost » en ::1).
+const HOST = process.env.HOST || '';
 const WEB_DIR = path.resolve(process.env.WEB_DIR || path.join(ROOT, '..', 'web'));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const MUSIC_DIRS = (process.env.MUSIC_DIRS || '/DATA/Media/Music')
@@ -260,7 +267,9 @@ async function serveStatic(req, res, urlPath) {
   stream.pipe(res);
 }
 
-const server = http.createServer(async (req, res) => {
+const servers = [];
+
+const requestHandler = async (req, res) => {
   const started = Date.now();
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
@@ -366,7 +375,13 @@ const server = http.createServer(async (req, res) => {
     }
     res.end('Erreur serveur');
   }
-});
+};
+
+function listeningLogger(port) {
+  return () => {
+    console.log(`[onze-heure] http://${HOST || 'toutes interfaces'}:${port} — web=${WEB_DIR} musique=${MUSIC_DIRS.join(',')}`);
+  };
+}
 
 async function boot() {
   await fsp.mkdir(DATA_DIR, { recursive: true });
@@ -394,15 +409,20 @@ async function boot() {
 
   setInterval(() => runScan('intervalle'), SCAN_INTERVAL_MS);
 
-  server.listen(PORT, HOST, () => {
-    console.log(`[onze-heure] http://${HOST}:${PORT} — web=${WEB_DIR} musique=${MUSIC_DIRS.join(',')}`);
-  });
+  for (const port of PORTS) {
+    const instance = http.createServer(requestHandler);
+    instance.on('error', (error) => console.error(`[listen:${port}] ${error.code || error.message}`));
+    if (HOST) instance.listen(port, HOST, listeningLogger(port));
+    else instance.listen(port, listeningLogger(port));
+    servers.push(instance);
+  }
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     console.log(`\n[onze-heure] ${signal} → arrêt`);
-    server.close(() => process.exit(0));
+    for (const instance of servers) instance.close();
+    setTimeout(() => process.exit(0), 300);
     setTimeout(() => process.exit(0), 2000);
   });
 }
