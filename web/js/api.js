@@ -33,19 +33,50 @@ export async function apiFetch(path, { method = 'GET', body } = {}) {
   return payload || {};
 }
 
+const LIBRARY_CACHE_KEY = 'onzeheure.library.v2';
+
 export const Lib = {
   data: null,
   tracks: new Map(),
   albums: new Map(),
   artists: new Map(),
 
-  async load() {
-    const data = await apiFetch('/api/library');
+  use(data) {
     this.data = data;
     this.tracks = new Map((data.tracks || []).map((track) => [track.id, track]));
     this.albums = new Map((data.albums || []).map((album) => [album.id, album]));
     this.artists = new Map((data.artists || []).map((artist) => [artist.id, artist]));
     return data;
+  },
+
+  async load() {
+    const data = await apiFetch('/api/library');
+    this.use(data);
+    try {
+      localStorage.setItem(LIBRARY_CACHE_KEY, JSON.stringify(data));
+    } catch {
+      /* catalogue trop volumineux pour le stockage local */
+    }
+    return data;
+  },
+
+  /** Dernier catalogue connu, pour démarrer sans réseau. */
+  loadFromCache() {
+    try {
+      const raw = localStorage.getItem(LIBRARY_CACHE_KEY);
+      if (!raw) return null;
+      return this.use(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  },
+
+  async lyrics(trackId) {
+    return apiFetch(`/api/lyrics/${encodeURIComponent(trackId)}`);
+  },
+
+  async findCover(trackId) {
+    return apiFetch(`/api/track/${encodeURIComponent(trackId)}/cover`, { method: 'POST' });
   },
 
   track(id) { return this.tracks.get(id) || null; },

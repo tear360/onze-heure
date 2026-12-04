@@ -4,6 +4,7 @@ import { session, authApi } from './auth.js';
 import { store } from './store.js';
 import { player } from './player.js';
 import { artwork, openMenu, promptModal, toast } from './ui.js';
+import { offline } from './offline.js';
 import * as views from './views.js';
 
 const dom = {
@@ -61,6 +62,7 @@ function routeNode(route) {
     case 'mix': return views.mixView();
     case 'liked': return views.likedView();
     case 'library': return views.libraryView(route.params);
+    case 'downloads': return views.downloadsView();
     case 'album': return views.albumView(arg);
     case 'artist': return views.artistView(arg);
     case 'genre': return views.genreView(decodeURIComponent(arg || ''));
@@ -146,6 +148,8 @@ async function boot() {
   dom.main.replaceChildren(el('div', { class: 'grid' },
     ...Array.from({ length: 8 }, () => el('div', { class: 'skeleton skeleton-art' }))));
 
+  offline.register();
+
   try {
     const me = await authApi.me();
     if (!me.authenticated) {
@@ -154,8 +158,12 @@ async function boot() {
     }
     session.set(me.user);
   } catch {
-    location.replace('/login');
-    return;
+    // Serveur injoignable : on reprend le dernier compte et le catalogue local.
+    if (!session.restore() || !Lib.loadFromCache()) {
+      location.replace('/login');
+      return;
+    }
+    setOffline(true);
   }
 
   store.init(session.user.id);
@@ -165,9 +173,13 @@ async function boot() {
   try {
     await Lib.load();
   } catch (error) {
-    document.getElementById('view').replaceChildren(views.notFoundView('Bibliothèque indisponible'));
-    toast(error.message, 'error');
-    return;
+    if (!Lib.loadFromCache()) {
+      document.getElementById('view').replaceChildren(views.notFoundView('Bibliothèque indisponible'));
+      toast(error.message, 'error');
+      return;
+    }
+    setOffline(true);
+    toast('Mode hors ligne : bibliothèque enregistrée');
   }
 
   renderAccount();
@@ -352,7 +364,30 @@ function openSidebar() {
   dom.scrim.hidden = false;
 }
 
+let offlineChip = null;
+
+function setOffline(value) {
+  if (!offlineChip) return;
+  offlineChip.hidden = !value;
+}
+
 function bindEvents() {
+  offlineChip = el('span', { class: 'offline-chip', hidden: true },
+    icon('offline'), el('span', { text: 'Hors ligne' }));
+  dom.topbarActions.prepend(offlineChip);
+
+  window.addEventListener('offline', () => setOffline(true));
+  window.addEventListener('online', async () => {
+    setOffline(false);
+    try {
+      await Lib.load();
+      render();
+      toast('Connexion rétablie');
+    } catch {
+      /* le serveur reste injoignable */
+    }
+  });
+
   window.addEventListener('hashchange', render);
   window.addEventListener('oh:refresh', render);
   window.addEventListener('oh:account', renderAccount);

@@ -1,8 +1,32 @@
 import { apiFetch } from './api.js';
 
+const USER_CACHE_KEY = 'onzeheure.user.v1';
+
 export const session = {
   user: null,
-  set(user) { this.user = user || null; },
+
+  set(user) {
+    this.user = user || null;
+    try {
+      if (this.user) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(this.user));
+      else localStorage.removeItem(USER_CACHE_KEY);
+    } catch {
+      /* stockage indisponible */
+    }
+  },
+
+  /** Restaure le dernier compte connu (démarrage hors ligne). */
+  restore() {
+    try {
+      const raw = localStorage.getItem(USER_CACHE_KEY);
+      if (!raw) return null;
+      this.user = JSON.parse(raw);
+      return this.user;
+    } catch {
+      return null;
+    }
+  },
+
   get isAdmin() { return this.user?.role === 'admin'; },
 };
 

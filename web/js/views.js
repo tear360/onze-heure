@@ -1,7 +1,8 @@
 import {
-  el, icon, fmtTime, fmtLong, plural, timeOfDayGreeting, formatDate, formatDateTime, debounce,
+  el, icon, fmtTime, fmtLong, plural, timeOfDayGreeting, formatDate, formatDateTime, debounce, initials,
 } from './util.js';
 import { Lib, searchLibrary } from './api.js';
+import { offline, formatBytes } from './offline.js';
 import { session, authApi, adminApi } from './auth.js';
 import { store } from './store.js';
 import { player } from './player.js';
@@ -1114,6 +1115,98 @@ function createUserDialog(reload) {
       },
     ],
   });
+}
+
+/* -------------------------------------------------------- téléchargements -- */
+
+export function downloadsView() {
+  const entries = offline.list();
+  const total = offline.totalBytes();
+  const supported = offline.supported();
+
+  const list = el('div', { class: 'list dl-list' });
+  if (!entries.length) {
+    list.append(emptyState({
+      iconName: 'download',
+      title: 'Aucun téléchargement',
+      text: 'Ouvre le menu « … » d’un titre puis <em>Télécharger pour hors ligne</em> pour l’écouter sans réseau.',
+    }));
+  } else {
+    for (const entry of entries) list.append(downloadRow(entry));
+  }
+
+  return el('div', { class: 'page' },
+    pageHead({
+      kind: 'Hors ligne',
+      title: 'Téléchargements',
+      coverNode: el('div', { class: 'page-cover cover-icon' }, icon('download')),
+      desc: 'Les titres téléchargés restent dans ce navigateur et se lisent sans connexion.',
+      meta: [plural(entries.length, 'titre'), formatBytes(total)],
+      actions: entries.length
+        ? [el('button', { class: 'btn btn-ghost', type: 'button', onclick: clearAllDownloads },
+          icon('trash'), el('span', { text: 'Tout supprimer' }))]
+        : [],
+    }),
+    supported
+      ? el('p', { class: 'dl-note', text: 'Astuce : ces fichiers ne sont pas synchronisés. Sur un autre appareil, télécharge à nouveau les titres voulus.' })
+      : el('p', { class: 'form-error', text: 'Ce navigateur ne permet pas le stockage hors ligne (HTTPS requis).' }),
+    list,
+  );
+}
+
+function downloadRow(entry) {
+  const track = Lib.track(entry.id);
+  const coverId = track?.coverTrackId || (track?.hasCover ? track.id : entry.coverId);
+  const art = el('div', { class: 'dl-art' },
+    coverId
+      ? el('img', { src: `/cover/${coverId}.jpg`, alt: '', loading: 'lazy' })
+      : el('span', { class: 'art-letter', text: initials(entry.title) }));
+
+  return el('div', { class: 'dl-row' },
+    art,
+    el('div', { class: 'dl-text' },
+      el('span', { class: 'dl-title', text: entry.title }),
+      el('span', { class: 'dl-sub', text: `${entry.artist} · ${formatBytes(entry.size)}` }),
+    ),
+    el('button', {
+      class: 'icon-btn',
+      type: 'button',
+      'aria-label': `Lire ${entry.title}`,
+      onclick: () => playDownloaded(entry),
+    }, icon('play')),
+    el('button', {
+      class: 'icon-btn',
+      type: 'button',
+      'aria-label': `Supprimer ${entry.title} des téléchargements`,
+      onclick: async () => {
+        await offline.remove(entry.id);
+        toast('Téléchargement supprimé');
+        refresh();
+      },
+    }, icon('trash')),
+  );
+}
+
+function playDownloaded(entry) {
+  const track = Lib.track(entry.id);
+  if (!track) {
+    toast('Ce titre n’est plus dans la bibliothèque', 'error');
+    return;
+  }
+  player.playTracks([track], 0, 'Hors ligne');
+}
+
+async function clearAllDownloads() {
+  const confirmed = await confirmModal({
+    title: 'Supprimer tous les téléchargements ?',
+    description: 'Les fichiers seront retirés de ce navigateur. La bibliothèque du serveur n’est pas modifiée.',
+    confirmLabel: 'Tout supprimer',
+    danger: true,
+  });
+  if (!confirmed) return;
+  await offline.clear();
+  toast('Téléchargements supprimés');
+  refresh();
 }
 
 /* -------------------------------------------------------------------- 404 -- */

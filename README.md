@@ -67,6 +67,42 @@ récent, titre, artiste, album ou durée. Chaque titre et chaque album dispose
 d'un menu **…** pour lancer la lecture, ajouter à la file, aimer, ajouter à une
 playlist ou copier un lien.
 
+## Pochettes et paroles
+
+Le serveur complète automatiquement les pochettes manquantes après chaque
+scan de la bibliothèque, à partir de catalogues publics (Deezer, iTunes).
+Pour forcer la recherche sur un titre précis : menu **…** → *Chercher une
+pochette en ligne*. L'image trouvée est enregistrée sur le serveur et
+s'affiche ensuite sur tous les appareils.
+
+Le menu **…** → *Paroles* affiche les paroles du morceau. Elles sont
+récupérées au premier affichage puis conservées sur le serveur, ce qui les
+rend immédiatement disponibles la fois suivante. Les morceaux instrumentaux
+et les titres sans paroles disponibles sont signalés clairement.
+
+La recherche s'appuie sur le titre, l'artiste, l'album et la durée : un
+fichier mal étiqueté peut ne rien trouver, et une reprise peut renvoyer la
+pochette de l'original.
+
+## Écouter hors ligne
+
+Menu **…** d'un titre → *Télécharger pour hors ligne* : le morceau et sa
+pochette sont enregistrés dans le navigateur. La page **Téléchargements**
+(barre latérale) liste les titres disponibles avec leur taille et la place
+occupée, permet de les lire, de les supprimer un par un ou tous à la fois.
+
+Sans réseau, l'application s'ouvre quand même et reprend la dernière
+bibliothèque enregistrée ; une pastille **Hors ligne** apparaît en haut. Seuls
+les titres téléchargés sont alors lisibles, et les actions qui ont besoin du
+serveur (nouveaux scans, pochettes, paroles non encore consultées) attendent
+le retour de la connexion. Dès que le réseau revient, la bibliothèque se
+rafraîchit automatiquement.
+
+Les téléchargements sont propres à chaque navigateur et à chaque appareil :
+ils ne sont pas enregistrés sur le compte, il faut les refaire ailleurs, et le
+navigateur peut les supprimer s'il manque de place. L'application Android ne
+partage pas ces fichiers.
+
 ## Recherche
 
 La barre de recherche (en haut de l'écran, ou touche `/`) filtre la

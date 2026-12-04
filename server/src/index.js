@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { scanLibrary, AUDIO_MIME } from './scan.js';
 import { Auth, AuthError, accountState, verifyPassword } from './auth.js';
+import { Enrichment } from './enrich.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -73,6 +74,8 @@ const MIME = {
 const TEXT_TYPES = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.webmanifest', '.txt']);
 
 const auth = new Auth({ dataDir: DATA_DIR });
+// Pochettes manquantes et paroles (API publiques, cache sur disque).
+const enrichment = new Enrichment({ dataDir: DATA_DIR, coversDir: COVERS_DIR });
 let library = { tracks: [], albums: [], artists: [], genres: [], stats: {}, generatedAt: null };
 let trackIndex = new Map();
 let scanning = false;
@@ -123,9 +126,15 @@ async function runScan(reason) {
     });
     library = next;
     rebuildIndex();
+    enrichment.attachLibrary(library);
+    enrichment.applyCovers();
     gzipCache.clear();
     await persistLibrary();
     lastScanAt = Date.now();
+    // Complète les pochettes manquantes en arrière-plan, sans bloquer le scan.
+    setTimeout(() => {
+      enrichment.enrichMissing(8).catch((error) => console.warn('[enrich]', error.message));
+    }, 5000);
     console.log(
       `[scan] ${reason}: ${next.stats.tracks} titres · ${next.stats.albums} albums · ` +
       `${next.stats.artists} artistes (${((Date.now() - started) / 1000).toFixed(1)}s)`,
@@ -393,6 +402,7 @@ function isPublicPath(pathname) {
   if (pathname === '/favicon.svg' || pathname === '/health') return true;
   if (pathname === '/api/auth/login' || pathname === '/api/auth/me' || pathname === '/api/auth/logout') return true;
   // Ressources statiques : aucun secret, nécessaires à l'écran de connexion.
+  if (pathname === '/sw.js') return true;
   return /^\/(css|js|assets|fonts)\//.test(pathname)
     || /^\/a\/[A-Za-z0-9]+\//.test(pathname)
     || /^\/[a-z0-9-]+\.(css|js|png|jpg|jpeg|svg|ico|webmanifest|woff2)$/i.test(pathname);
@@ -594,6 +604,37 @@ async function handleApi(req, res, url) {
     return true;
   }
 
+  const lyricsMatch = /^\/api\/lyrics\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (lyricsMatch && req.method === 'GET') {
+    const track = trackIndex.get(lyricsMatch[1]);
+    if (!track) throw new AuthError('Titre introuvable.', 404, 'not_found');
+    const result = await enrichment.lyrics(track);
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  const coverMatch = /^\/api\/track\/([A-Za-z0-9_-]+)\/cover$/.exec(pathname);
+  if (coverMatch && req.method === 'POST') {
+    const track = trackIndex.get(coverMatch[1]);
+    if (!track) throw new AuthError('Titre introuvable.', 404, 'not_found');
+    const result = await enrichment.ensureCover(track);
+    if (!result.ok) {
+      throw new AuthError('Aucune pochette trouvée en ligne pour ce titre.', 404, 'not_found');
+    }
+    await persistLibrary();
+    sendJson(res, 200, { ok: true, source: result.source || 'online' });
+    return true;
+  }
+
+  if (pathname === '/api/enrich' && req.method === 'POST') {
+    if (req.session.user.role !== 'admin') {
+      throw new AuthError('Accès réservé aux administrateurs.', 403, 'forbidden');
+    }
+    const count = await enrichment.enrichMissing(25);
+    sendJson(res, 200, { ok: true, covers: count });
+    return true;
+  }
+
   if (pathname === '/api/rescan' && req.method === 'POST') {
     if (req.session.user.role !== 'admin') {
       throw new AuthError('Accès réservé aux administrateurs.', 403, 'forbidden');
@@ -729,7 +770,14 @@ async function boot() {
   await computeAssetVersion(true);
   await auth.load();
 
+  await enrichment.load();
+
   const loaded = await loadLibrary();
+  if (loaded) {
+    enrichment.attachLibrary(library);
+    const patched = enrichment.applyCovers();
+    if (patched > 0) console.log(`[enrich] ${patched} pochette(s) appliquée(s)`);
+  }
   if (!loaded) {
     console.log('[boot] aucune bibliothèque, scan initial…');
     await runScan('démarrage');

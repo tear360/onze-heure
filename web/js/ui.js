@@ -2,6 +2,7 @@ import { el, icon, fmtTime, initials, plural } from './util.js';
 import { Lib } from './api.js';
 import { player } from './player.js';
 import { store } from './store.js';
+import { offline, formatBytes } from './offline.js';
 
 /* ------------------------------------------------------------ couvertures -- */
 
@@ -156,6 +157,13 @@ export function openTrackMenu(anchor, track, options = {}) {
     },
     { label: 'Lire ensuite', icon: 'queue', onClick: () => { player.enqueue([track.id], true); toast('Sera lu juste après'); } },
     { label: 'Ajouter à la file', icon: 'queue', onClick: () => { player.enqueue([track.id]); toast('Ajouté à la file'); } },
+    { label: 'Paroles', icon: 'lyrics', onClick: () => openLyrics(track) },
+    offline.has(track.id)
+      ? { label: 'Supprimer le téléchargement', icon: 'trash', onClick: () => removeDownload(track) }
+      : { label: 'Télécharger pour hors ligne', icon: 'download', onClick: () => downloadTrack(track) },
+    !track.hasCover
+      ? { label: 'Chercher une pochette en ligne', icon: 'image', onClick: () => searchCover(track) }
+      : null,
     '-',
     {
       label: 'Ajouter à une playlist',
@@ -211,7 +219,104 @@ export function openTrackMenu(anchor, track, options = {}) {
     items.splice(1, 0, '-');
   }
 
-  openMenu(anchor, items);
+  openMenu(anchor, items.filter(Boolean));
+}
+
+function stripLrc(text) {
+  return String(text || '')
+    .split('\n')
+    .map((line) => line.replace(/^\s*\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Affiche les paroles d'un titre, récupérées et mises en cache par le serveur. */
+export function openLyrics(track) {
+  const body = el('div', { class: 'lyrics' },
+    el('p', { class: 'lyrics-state', text: 'Recherche des paroles…' }));
+
+  openModal({
+    title: track.title,
+    description: `${track.artist}${track.album ? ` · ${track.album}` : ''}`,
+    wide: true,
+    content: body,
+    actions: [{ label: 'Fermer', onClick: (done) => done() }],
+  });
+
+  Lib.lyrics(track.id)
+    .then((data) => {
+      if (!data || !data.available) {
+        body.replaceChildren(el('p', {
+          class: 'lyrics-state',
+          text: data?.instrumental
+            ? 'Morceau instrumental : pas de paroles.'
+            : 'Aucune parole trouvée pour ce titre.',
+        }));
+        return;
+      }
+      if (data.instrumental) {
+        body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Morceau instrumental : pas de paroles.' }));
+        return;
+      }
+      const text = data.plain && data.plain.trim().length
+        ? data.plain.trim()
+        : stripLrc(data.synced);
+      if (!text) {
+        body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Aucune parole trouvée pour ce titre.' }));
+        return;
+      }
+      body.replaceChildren(
+        el('pre', { class: 'lyrics-text', text }),
+        el('p', {
+          class: 'lyrics-credit',
+          text: `Paroles fournies par ${data.source === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB'}.`,
+        }),
+      );
+    })
+    .catch((error) => {
+      body.replaceChildren(el('p', {
+        class: 'form-error',
+        text: error?.message || 'Paroles indisponibles pour le moment.',
+      }));
+    });
+}
+
+async function downloadTrack(track) {
+  if (!offline.supported()) {
+    toast('Le stockage hors ligne n’est pas disponible dans ce navigateur.', 'error');
+    return;
+  }
+  toast(`Téléchargement de « ${track.title} »…`);
+  try {
+    const entry = await offline.download(track);
+    toast(`Disponible hors ligne · ${formatBytes(entry.size)}`);
+    refresh();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function removeDownload(track) {
+  try {
+    await offline.remove(track.id);
+    toast('Téléchargement supprimé');
+    refresh();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function searchCover(track) {
+  toast('Recherche d’une pochette en ligne…');
+  try {
+    await Lib.findCover(track.id);
+    await Lib.load();
+    toast('Pochette ajoutée');
+    refresh();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
 }
 
 function artistLink(track) {
