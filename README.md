@@ -153,6 +153,10 @@ Télécharge l'APK depuis la [dernière release](https://github.com/tear360/onze
 puis autorise l'installation depuis cette source si Android le demande. Connecte-toi
 avec le même compte que sur le web.
 
+L'application est une vraie interface Android native : les écrans, la navigation
+basse, le lecteur et les listes sont construits en vues Android, sans WebView.
+Elle reprend le thème sombre et le vert de la version web.
+
 L'application vérifie au démarrage si une version plus récente existe et affiche
 alors un bouton de mise à jour dans l'en-tête ; la mise à jour s'installe sans
 passer par le Play Store. Sur le réseau local, elle se connecte directement au

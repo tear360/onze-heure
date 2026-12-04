@@ -80,7 +80,7 @@ class UpdateChecker {
                     pendingDownloadUrl = url;
                     Log.i(TAG, "Mise à jour disponible : " + version);
 
-                    pushPending(activity.webView());
+                    promptInstall();
                 } catch (Exception error) {
                     Log.w(TAG, "Vérification impossible : " + error.getMessage());
                 } finally {
@@ -140,6 +140,27 @@ class UpdateChecker {
             }
         }
         return result;
+    }
+
+    /** Propose la mise à jour dans l'interface native. */
+    private void promptInstall() {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (activity.isFinishing()) return;
+                new android.app.AlertDialog.Builder(activity, R.style.DialogTheme)
+                        .setTitle("Mise à jour " + pendingVersionName)
+                        .setMessage("Une nouvelle version d’Onze Heure est disponible.")
+                        .setNegativeButton("Plus tard", null)
+                        .setPositiveButton("Installer", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                installPending();
+                            }
+                        })
+                        .show();
+            }
+        });
     }
 
     String pendingJson() {

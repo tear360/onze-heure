@@ -1,0 +1,410 @@
+package com.onzeheure.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Client HTTP de l'application : session par cookie, bascule automatique sur le
+ * serveur du réseau local, bibliothèque et pochettes.
+ */
+final class Api {
+
+    static final String PRIMARY = "https://music.chorizo.dpdns.org";
+    static final String FALLBACK = "http://192.168.1.193:3300";
+
+    private static final String PREFS = "onzeheure.session";
+    private static final int TIMEOUT_CONNECT = 12000;
+    private static final int TIMEOUT_READ = 20000;
+
+    private static Context context;
+    private static String base = PRIMARY;
+    private static String cookie;
+    private static String userName;
+    private static String userId;
+
+    private static final LruCache<String, Bitmap> covers = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value.getByteCount();
+        }
+    };
+    private static final ExecutorService pool = Executors.newFixedThreadPool(3);
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    interface CoverCallback {
+        void onCover(Bitmap bitmap);
+    }
+
+    static final class Failure extends Exception {
+        final int status;
+        final String code;
+
+        Failure(int status, String message, String code) {
+            super(message);
+            this.status = status;
+            this.code = code;
+        }
+
+        boolean isAuth() {
+            return status == 401;
+        }
+    }
+
+    private Api() {
+    }
+
+    static void init(Context ctx) {
+        if (context == null) context = ctx.getApplicationContext();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        cookie = prefs.getString("cookie", null);
+        base = prefs.getString("base", PRIMARY);
+        userName = prefs.getString("user", null);
+        userId = prefs.getString("userId", null);
+    }
+
+    static String base() {
+        return base;
+    }
+
+    static String userName() {
+        return userName;
+    }
+
+    static String userId() {
+        return userId;
+    }
+
+    static boolean hasSession() {
+        return cookie != null && !cookie.isEmpty();
+    }
+
+    static String cookieHeader() {
+        return cookie;
+    }
+
+    private static void rememberBase(String value) {
+        if (!value.equals(base)) {
+            base = value;
+            if (context != null) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().putString("base", value).apply();
+            }
+        }
+    }
+
+    private static void rememberCookie(String value) {
+        cookie = value;
+        if (context != null) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString("cookie", value).apply();
+        }
+    }
+
+    static void rememberUser(String name, String id) {
+        userName = name;
+        userId = id;
+        if (context != null) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString("user", name).putString("userId", id).apply();
+        }
+    }
+
+    static void clearSession() {
+        cookie = null;
+        userName = null;
+        userId = null;
+        if (context != null) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().remove("cookie").remove("user").remove("userId").apply();
+        }
+    }
+
+    /* ------------------------------------------------------------- requêtes -- */
+
+    static JSONObject request(String method, String path, JSONObject body) throws Failure, IOException {
+        String first = base;
+        String second = PRIMARY.equals(first) ? FALLBACK : PRIMARY;
+        IOException last = null;
+        for (String candidate : new String[]{first, second}) {
+            try {
+                JSONObject result = requestOn(candidate, method, path, body);
+                rememberBase(candidate);
+                return result;
+            } catch (IOException error) {
+                last = error;
+            }
+        }
+        throw last == null ? new IOException("Serveur injoignable") : last;
+    }
+
+    private static JSONObject requestOn(String origin, String method, String path, JSONObject body)
+            throws Failure, IOException {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(origin + path).openConnection();
+            connection.setConnectTimeout(TIMEOUT_CONNECT);
+            connection.setReadTimeout(TIMEOUT_READ);
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "OnzeHeureApp/" + BuildInfo.VERSION_NAME);
+            if (cookie != null && !cookie.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookie);
+            }
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(payload.length);
+                OutputStream output = connection.getOutputStream();
+                output.write(payload);
+                output.flush();
+                output.close();
+            }
+
+            int status = connection.getResponseCode();
+            String setCookie = connection.getHeaderField("Set-Cookie");
+            if (setCookie != null) {
+                String pair = setCookie.split(";", 2)[0].trim();
+                if (pair.startsWith("oh_session=")) {
+                    if (pair.equals("oh_session=")) clearSession();
+                    else rememberCookie(pair);
+                }
+            }
+
+            String text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            JSONObject json = null;
+            if (text != null && !text.trim().isEmpty()) {
+                try {
+                    json = new JSONObject(text);
+                } catch (JSONException ignored) {
+                    json = null;
+                }
+            }
+
+            if (status >= 400) {
+                String message = json == null ? "Erreur " + status
+                        : json.optString("error", "Erreur " + status);
+                String code = json == null ? null : json.optString("code", null);
+                throw new Failure(status, message, code);
+            }
+            return json == null ? new JSONObject() : json;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static String read(InputStream input) throws IOException {
+        if (input == null) return null;
+        try {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int count;
+            while ((count = input.read(chunk)) != -1) buffer.write(chunk, 0, count);
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            input.close();
+        }
+    }
+
+    private static JSONObject body(Object... pairs) {
+        JSONObject json = new JSONObject();
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            try {
+                json.put(String.valueOf(pairs[i]), pairs[i + 1]);
+            } catch (JSONException ignored) {
+                // clé invalide : ne peut pas arriver avec des littéraux
+            }
+        }
+        return json;
+    }
+
+    /* --------------------------------------------------------------- compte -- */
+
+    /** @return la réponse brute : soit {totpRequired:true}, soit {user:{…}}. */
+    static JSONObject login(String username, String password, String code) throws Failure, IOException {
+        JSONObject payload = body("username", username, "password", password);
+        if (code != null && !code.isEmpty()) {
+            try {
+                payload.put("code", code);
+            } catch (JSONException ignored) {
+                // ignoré
+            }
+        }
+        JSONObject response = request("POST", "/api/auth/login", payload);
+        JSONObject user = response.optJSONObject("user");
+        if (user != null) rememberUser(user.optString("name", username), user.optString("id"));
+        return response;
+    }
+
+    static JSONObject me() throws Failure, IOException {
+        return request("GET", "/api/auth/me", null);
+    }
+
+    static void logout() {
+        try {
+            request("POST", "/api/auth/logout", null);
+        } catch (Exception ignored) {
+            // la session est peut-être déjà fermée côté serveur
+        }
+        clearSession();
+    }
+
+    static JSONObject updateName(String name) throws Failure, IOException {
+        JSONObject response = request("POST", "/api/auth/name", body("name", name));
+        JSONObject user = response.optJSONObject("user");
+        if (user != null) rememberUser(user.optString("name", name), user.optString("id"));
+        return user;
+    }
+
+    static void changePassword(String current, String next) throws Failure, IOException {
+        request("POST", "/api/auth/password", body("current", current, "password", next));
+    }
+
+    static JSONObject startTotp(String password) throws Failure, IOException {
+        return request("POST", "/api/auth/2fa/start", body("password", password));
+    }
+
+    static JSONObject enableTotp(String code) throws Failure, IOException {
+        return request("POST", "/api/auth/2fa/enable", body("code", code));
+    }
+
+    static JSONObject disableTotp(String password) throws Failure, IOException {
+        return request("POST", "/api/auth/2fa/disable", body("password", password));
+    }
+
+    /* ---------------------------------------------------------- bibliothèque -- */
+
+    static Library library() throws Failure, IOException {
+        return Library.parse(request("GET", "/api/library", null));
+    }
+
+    /* ------------------------------------------------------- administration -- */
+
+    static JSONArray adminUsers() throws Failure, IOException {
+        JSONObject response = request("GET", "/api/admin/users", null);
+        JSONArray users = response.optJSONArray("users");
+        return users == null ? new JSONArray() : users;
+    }
+
+    static JSONObject adminCreate(String name, String username, String password, String role)
+            throws Failure, IOException {
+        return request("POST", "/api/admin/users",
+                body("name", name, "username", username, "password", password, "role", role));
+    }
+
+    static JSONObject adminUpdate(String id, JSONObject patch) throws Failure, IOException {
+        return request("PATCH", "/api/admin/users/" + id, patch);
+    }
+
+    static void adminPassword(String id, String password) throws Failure, IOException {
+        request("POST", "/api/admin/users/" + id + "/password", body("password", password));
+    }
+
+    static void adminDelete(String id) throws Failure, IOException {
+        request("DELETE", "/api/admin/users/" + id, null);
+    }
+
+    /* ------------------------------------------------------------- pochettes -- */
+
+    static String streamPath(String trackId) {
+        return "/stream/" + trackId;
+    }
+
+    static Bitmap cachedCover(String id) {
+        return id == null ? null : covers.get(id);
+    }
+
+    /** Charge une pochette (mémoire → disque → réseau), callback sur le thread UI. */
+    static void cover(final String id, final CoverCallback callback) {
+        if (id == null || id.isEmpty()) return;
+        Bitmap cached = covers.get(id);
+        if (cached != null) {
+            callback.onCover(cached);
+            return;
+        }
+        pool.execute(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap bitmap = loadCover(id);
+                if (bitmap == null) return;
+                covers.put(id, bitmap);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.onCover(bitmap);
+                    }
+                });
+            }
+        });
+    }
+
+    private static Bitmap loadCover(String id) {
+        File file = new File(context.getCacheDir(), "covers/" + id + ".jpg");
+        if (file.isFile()) {
+            Bitmap disk = BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (disk != null) return disk;
+        }
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(base + "/cover/" + id + ".jpg").openConnection();
+            connection.setConnectTimeout(TIMEOUT_CONNECT);
+            connection.setReadTimeout(TIMEOUT_READ);
+            if (cookie != null && !cookie.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookie);
+            }
+            if (connection.getResponseCode() != 200) return null;
+            InputStream input = connection.getInputStream();
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            int count;
+            while ((count = input.read(chunk)) != -1) buffer.write(chunk, 0, count);
+            input.close();
+            byte[] bytes = buffer.toByteArray();
+            Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bitmap == null) return null;
+            File parent = file.getParentFile();
+            if (parent != null) parent.mkdirs();
+            FileOutputStream output = new FileOutputStream(file);
+            output.write(bytes);
+            output.close();
+            return bitmap;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    static void refreshBase() {
+        if (!PRIMARY.equals(base)) rememberBase(PRIMARY);
+    }
+
+    /** Adresse de serveur choisie sur l'écran de connexion. */
+    static void setBase(String value) {
+        if (value == null) return;
+        String clean = value.trim().replaceAll("/+$", "");
+        if (clean.isEmpty()) return;
+        rememberBase(clean);
+    }
+}

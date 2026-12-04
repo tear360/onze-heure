@@ -1,282 +1,503 @@
 package com.onzeheure.app;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
-import android.net.Uri;
+import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.ConsoleMessage;
-import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ProgressBar;
-import android.widget.Toast;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Onze Heure — coquille Android autour du lecteur web auto-hébergé.
- * Charge le site public, bascule sur le serveur local du réseau si besoin,
- * et expose une passerelle JavaScript pour les mises à jour GitHub.
+ * Onze Heure — application Android native.
+ * Une seule activité, des écrans construits en vues Android, une barre de
+ * navigation basse et un lecteur réduit, comme l'application Wavio.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements Player.Listener {
 
-    private static final String TAG = "OnzeHeure";
-    private static final String PRIMARY_URL = "https://music.chorizo.dpdns.org/";
-    private static final String FALLBACK_URL = "http://192.168.1.193:3300/";
+    interface Screen {
+        String title();
 
-    private WebView webView;
-    private ProgressBar progressBar;
-    private UpdateChecker updates;
-    private boolean fallbackTried = false;
+        View create();
+    }
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    static final int TAB_HOME = 0;
+    static final int TAB_SEARCH = 1;
+    static final int TAB_LIBRARY = 2;
+    static final int TAB_PLAYLISTS = 3;
+    static final int TAB_ACCOUNT = 4;
+
+    private static final int[] TAB_ICONS = {
+            R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_library,
+            R.drawable.ic_queue, R.drawable.ic_user,
+    };
+    private static final String[] TAB_LABELS = {"Accueil", "Recherche", "Ma musique", "Playlists", "Compte"};
+
+    private final List<Screen> stack = new ArrayList<Screen>();
+
+    private Library library;
+    private Player player;
+    private FrameLayout content;
+    private TextView headerTitle;
+    private TextView headerAvatar;
+    private LinearLayout miniPlayer;
+    private View miniArtHolder;
+    private TextView miniTitle;
+    private TextView miniArtist;
+    private TextView miniPlay;
+    private LinearLayout navRow;
+    private int tab = TAB_HOME;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Api.init(this);
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#07050B"));
-        root.setFitsSystemWindows(true);
-
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#07050B"));
-
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(false);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " OnzeHeureApp/" + BuildInfo.VERSION_NAME);
-        CookieManager.getInstance().setAcceptCookie(true);
-
-        root.addView(webView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(100);
-        progressBar.setProgress(0);
-        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#B14BFF")));
-        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
-        root.addView(progressBar, progressParams);
-
-        setContentView(root);
-
-        updates = new UpdateChecker(this);
-        webView.addJavascriptInterface(new Bridge(), "OnzeHeureApp");
-
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleUrl(request.getUrl());
-            }
-
-            @SuppressWarnings("deprecation")
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return handleUrl(Uri.parse(url));
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                progressBar.setVisibility(View.GONE);
-                updates.pushPending(view);
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) {
-                    handleMainFrameError();
-                }
-            }
-
-            @SuppressWarnings("deprecation")
-            @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                handleMainFrameError();
-            }
-        });
-
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onProgressChanged(WebView view, int newProgress) {
-                progressBar.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
-                progressBar.setProgress(newProgress);
-            }
-
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                Log.d(TAG, consoleMessage.message());
-                return true;
-            }
-        });
-
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState);
-        } else {
-            webView.loadUrl(PRIMARY_URL);
+        Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(Ui.BG);
+        window.setNavigationBarColor(Ui.BG);
+        if (Build.VERSION.SDK_INT >= 23) {
+            window.getDecorView().setSystemUiVisibility(0);
         }
 
-        updates.check(true);
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private boolean isInternalHost(String host) {
-        return "music.chorizo.dpdns.org".equals(host)
-                || "192.168.1.193".equals(host)
-                || "localhost".equals(host);
-    }
-
-    private boolean handleUrl(Uri uri) {
-        String scheme = uri.getScheme();
-        if (scheme == null) return false;
-
-        if (isInternalHost(uri.getHost())) return false;
-
-        if ("http".equals(scheme) || "https".equals(scheme)) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (ActivityNotFoundException ignored) {
-                Toast.makeText(this, "Aucune application pour ouvrir ce lien", Toast.LENGTH_SHORT).show();
-            }
-            return true;
-        }
-
-        if ("mailto".equals(scheme) || "tel".equals(scheme)) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (ActivityNotFoundException ignored) {
-                // rien à faire
-            }
-            return true;
-        }
-
-        return false;
-    }
-
-    private void handleMainFrameError() {
-        if (!fallbackTried) {
-            fallbackTried = true;
-            Toast.makeText(this, "Site public injoignable — bascule sur le serveur local", Toast.LENGTH_LONG).show();
-            webView.loadUrl(FALLBACK_URL);
+        if (!Api.hasSession()) {
+            openLogin();
             return;
         }
 
-        String html = "<!doctype html><html lang='fr'><head><meta charset='utf-8'>"
-                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<title>Hors ligne</title></head>"
-                + "<body style='margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;"
-                + "justify-content:center;gap:16px;background:#07050b;color:#f6f2fb;"
-                + "font-family:system-ui,sans-serif;text-align:center;padding:32px'>"
-                + "<div style='font-size:56px;line-height:1'>11:00</div>"
-                + "<h1 style='font-size:20px;margin:0'>Serveur injoignable</h1>"
-                + "<p style='color:#a297b6;font-size:14px;max-width:32ch;margin:0'>"
-                + "Onze Heure n'arrive pas à joindre le serveur de musique. Vérifie que le tunnel ou le serveur local tourne.</p>"
-                + "<button onclick=\"location.href='" + PRIMARY_URL + "'\" style='margin-top:8px;padding:12px 22px;"
-                + "border:0;border-radius:999px;background:#b14bff;color:#fff;font-size:15px;font-weight:600'>"
-                + "Réessayer</button></body></html>";
+        player = Player.get(this);
+        player.addListener(this);
 
-        webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+        setContentView(buildShell());
+        loadLibrary();
+    }
+
+    private void openLogin() {
+        Intent intent = new Intent(this, LoginActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
+    }
+
+    /* ------------------------------------------------------------ structure -- */
+
+    private View buildShell() {
+        LinearLayout root = Ui.vertical(this);
+        root.setBackgroundColor(Ui.BG);
+        root.setFitsSystemWindows(true);
+
+        root.addView(buildHeader());
+
+        content = new FrameLayout(this);
+        LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(content, contentParams);
+
+        root.addView(buildMiniPlayer());
+        root.addView(buildNav());
+        return root;
+    }
+
+    private View buildHeader() {
+        LinearLayout wrapper = Ui.vertical(this);
+        wrapper.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 2));
+
+        LinearLayout row = Ui.horizontal(this);
+
+        headerAvatar = Ui.text(this, Ui.initials(Api.userName()), 12, Ui.TEXT, true);
+        headerAvatar.setGravity(Gravity.CENTER);
+        headerAvatar.setBackground(Ui.shape(Ui.RAISED, 999, this));
+        headerAvatar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectTab(TAB_ACCOUNT);
+            }
+        });
+        row.addView(headerAvatar, new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
+
+        headerTitle = Ui.text(this, "Onze Heure", 26, Ui.TEXT, true);
+        headerTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        headerTitle.setLetterSpacing(-0.04f);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.leftMargin = Ui.dp(this, 12);
+        row.addView(headerTitle, titleParams);
+
+        row.addView(Ui.iconButton(this, R.drawable.ic_search, Ui.MUTED, 20,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectTab(TAB_SEARCH);
+                    }
+                }));
+
+        wrapper.addView(row);
+        return wrapper;
+    }
+
+    private View buildMiniPlayer() {
+        miniPlayer = Ui.horizontal(this);
+        miniPlayer.setBackground(Ui.ripple(0xFF1B2420, 14, this));
+        miniPlayer.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barParams.setMargins(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
+        miniPlayer.setLayoutParams(barParams);
+        miniPlayer.setVisibility(View.GONE);
+
+        miniArtHolder = new FrameLayout(this);
+        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        miniPlayer.addView(miniArtHolder, artParams);
+
+        LinearLayout meta = Ui.vertical(this);
+        meta.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 6), 0);
+        miniTitle = Ui.text(this, "", 13.5f, Ui.TEXT, true);
+        miniTitle.setSingleLine(true);
+        miniArtist = Ui.text(this, "", 11.5f, Ui.MUTED, false);
+        miniArtist.setSingleLine(true);
+        meta.addView(miniTitle);
+        meta.addView(miniArtist);
+        miniPlayer.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        miniPlay = Ui.text(this, "▶", 16, Ui.TEXT, true);
+        miniPlay.setGravity(Gravity.CENTER);
+        miniPlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (player != null) player.toggle();
+                refreshPlayerBar();
+            }
+        });
+        miniPlayer.addView(miniPlay, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+
+        miniPlayer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openNowPlaying();
+            }
+        });
+
+        return miniPlayer;
+    }
+
+    private View buildNav() {
+        navRow = Ui.horizontal(this);
+        navRow.setBackgroundColor(Ui.BG);
+        navRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        for (int i = 0; i < TAB_LABELS.length; i++) {
+            final int index = i;
+            LinearLayout item = Ui.vertical(this);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+
+            final android.widget.ImageView icon = Ui.icon(this, TAB_ICONS[i], 21, Ui.MUTED);
+            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 21), Ui.dp(this, 21)));
+
+            final TextView label = Ui.text(this, TAB_LABELS[i], 10.5f, Ui.MUTED, true);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, Ui.dp(this, 3), 0, 0);
+            item.addView(label);
+
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectTab(index);
+                }
+            });
+            navRow.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            item.setContentDescription(TAB_LABELS[i]);
+            navItems[i] = item;
+            navIcons[i] = icon;
+            navLabels[i] = label;
+        }
+        return navRow;
+    }
+
+    private final View[] navItems = new View[TAB_LABELS.length];
+    private final android.widget.ImageView[] navIcons = new android.widget.ImageView[TAB_LABELS.length];
+    private final TextView[] navLabels = new TextView[TAB_LABELS.length];
+
+    /* ------------------------------------------------------------- navigation -- */
+
+    private void updateNav() {
+        for (int i = 0; i < TAB_LABELS.length; i++) {
+            boolean active = stack.isEmpty() ? false : (i == tab && stack.size() == 1);
+            if (navLabels[i] != null) navLabels[i].setTextColor(active ? Ui.ACCENT : Ui.MUTED);
+            if (navIcons[i] != null) {
+                navIcons[i].setImageTintList(android.content.res.ColorStateList.valueOf(active ? Ui.ACCENT : Ui.MUTED));
+            }
+        }
+    }
+
+    void selectTab(int index) {
+        tab = Math.max(0, Math.min(index, TAB_LABELS.length - 1));
+        stack.clear();
+        stack.add(tabScreen(tab));
+        render();
+    }
+
+    private Screen tabScreen(int index) {
+        switch (index) {
+            case TAB_SEARCH:
+                return new SearchScreen(this);
+            case TAB_LIBRARY:
+                return new LibraryScreen(this);
+            case TAB_PLAYLISTS:
+                return new PlaylistsScreen(this);
+            case TAB_ACCOUNT:
+                return new SettingsScreen(this);
+            default:
+                return new HomeScreen(this);
+        }
+    }
+
+    void push(Screen screen) {
+        if (screen == null) return;
+        stack.add(screen);
+        render();
+    }
+
+    void back() {
+        if (stack.size() > 1) {
+            stack.remove(stack.size() - 1);
+            render();
+            return;
+        }
+        if (tab != TAB_HOME) {
+            selectTab(TAB_HOME);
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
+        back();
+    }
+
+    private void render() {
+        if (content == null) return;
+        if (stack.isEmpty()) stack.add(tabScreen(tab));
+        Screen screen = stack.get(stack.size() - 1);
+        headerTitle.setText(screen.title());
+        content.removeAllViews();
+        View view;
+        try {
+            view = screen.create();
+        } catch (RuntimeException error) {
+            view = Ui.empty(this, R.drawable.ic_alert, "Écran indisponible", error.getMessage());
         }
+        content.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        updateNav();
+        refreshPlayerBar();
+    }
+
+    void refresh() {
+        render();
+    }
+
+    void refreshAccount() {
+        if (headerAvatar != null) headerAvatar.setText(Ui.initials(Api.userName()));
+    }
+
+    /* ---------------------------------------------------------------- données -- */
+
+    private void loadLibrary() {
+        content.removeAllViews();
+        content.addView(Ui.loading(this, "Chargement de la bibliothèque…"));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final Library loaded = Api.library();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            library = loaded;
+                            player.setLibrary(loaded);
+                            Store.init(MainActivity.this, Api.userId());
+                            render();
+                        }
+                    });
+                } catch (final Api.Failure failure) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (failure.isAuth()) {
+                                Api.clearSession();
+                                openLogin();
+                                return;
+                            }
+                            content.removeAllViews();
+                            content.addView(Ui.empty(MainActivity.this, R.drawable.ic_alert,
+                                    "Bibliothèque indisponible", failure.getMessage()),
+                                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT));
+                            refresh();
+                        }
+                    });
+                } catch (final Exception error) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            content.removeAllViews();
+                            content.addView(Ui.empty(MainActivity.this, R.drawable.ic_alert,
+                                    "Serveur injoignable", "Vérifie que le serveur ou le tunnel tourne."));
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    Library library() {
+        return library;
+    }
+
+    Player player() {
+        return player;
+    }
+
+    void playTracks(List<String> ids, int index, String label) {
+        if (player == null) return;
+        player.playQueue(ids, index, label);
+        refreshPlayerBar();
+    }
+
+    /* ------------------------------------------------------------ destinations -- */
+
+    void openNowPlaying() {
+        PlayerSheet.show(this);
+    }
+
+    void openAlbum(String id) {
+        push(new AlbumScreen(this, id));
+    }
+
+    void openArtist(String id) {
+        push(new ArtistScreen(this, id));
+    }
+
+    void openPlaylist(String id) {
+        push(new PlaylistScreen(this, id));
+    }
+
+    void openLiked() {
+        push(new LikedScreen(this));
+    }
+
+    void openLibraryAlbums() {
+        selectTab(TAB_LIBRARY);
+    }
+
+    void openAdmin() {
+        push(new AdminScreen(this));
+    }
+
+    void createPlaylist() {
+        final EditText input = Ui.edit(this, "Nom de la playlist");
+        new AlertDialog.Builder(this, R.style.DialogTheme)
+                .setTitle("Nouvelle playlist")
+                .setView(input)
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Créer", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String name = Ui.textOf(input);
+                        if (name.isEmpty()) return;
+                        Store.createPlaylist(name);
+                        Ui.toast(MainActivity.this, "Playlist créée");
+                        if (tab == TAB_PLAYLISTS) render();
+                        else selectTab(TAB_PLAYLISTS);
+                    }
+                })
+                .show();
+    }
+
+    void checkForUpdates() {
+        new UpdateChecker(this).check(true);
+        Ui.toast(this, "Recherche de mise à jour…");
+    }
+
+    void confirmLogout() {
+        new AlertDialog.Builder(this, R.style.DialogTheme)
+                .setTitle("Se déconnecter")
+                .setMessage("Tu devras ressaisir ton identifiant et ton mot de passe.")
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Se déconnecter", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (player != null) player.stop();
+                        Api.logout();
+                        openLogin();
+                    }
+                })
+                .show();
+    }
+
+    /* --------------------------------------------------------------- lecteur -- */
+
+    void refreshPlayerBar() {
+        if (miniPlayer == null || player == null) return;
+        Library.Track track = player.current();
+        if (track == null) {
+            miniPlayer.setVisibility(View.GONE);
+            return;
+        }
+        miniPlayer.setVisibility(View.VISIBLE);
+        miniTitle.setText(track.title);
+        miniArtist.setText(track.artist);
+        miniPlay.setText(player.isPlaying() ? "❚❚" : "▶");
+
+        miniArtHolder.setBackground(null);
+        ((ViewGroup) miniArtHolder).removeAllViews();
+        View art = Ui.artFor(this, track, 42, 7);
+        ((ViewGroup) miniArtHolder).addView(art, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    @Override
+    public void onPlayerState() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                refreshPlayerBar();
+            }
+        });
+    }
+
+    @Override
+    public void onPlayerProgress() {
+        // la barre réduite n'affiche pas la progression
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (updates != null) updates.check(false);
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (webView != null) webView.saveState(outState);
+        if (player == null) return;
+        player.addListener(this);
+        refreshPlayerBar();
     }
 
     @Override
     protected void onDestroy() {
-        if (webView != null) {
-            webView.removeJavascriptInterface("OnzeHeureApp");
-        }
+        if (player != null) player.removeListener(this);
         super.onDestroy();
-    }
-
-    WebView webView() {
-        return webView;
-    }
-
-    /** Passerelle exposée à la page web sous le nom window.OnzeHeureApp. */
-    private class Bridge {
-
-        @JavascriptInterface
-        public String getVersionName() {
-            return BuildInfo.VERSION_NAME;
-        }
-
-        @JavascriptInterface
-        public int getVersionCode() {
-            return BuildInfo.VERSION_CODE;
-        }
-
-        @JavascriptInterface
-        public String getPendingUpdate() {
-            return updates.pendingJson();
-        }
-
-        @JavascriptInterface
-        public void installUpdate() {
-            updates.installPending();
-        }
-
-        @JavascriptInterface
-        public void checkUpdate() {
-            updates.check(true);
-        }
-
-        @JavascriptInterface
-        public void reload() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    webView.reload();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void toast(final String message) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
     }
 }
