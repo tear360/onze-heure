@@ -1117,6 +1117,451 @@ function createUserDialog(reload) {
   });
 }
 
+/* --------------------------------------------------------- administration -- */
+
+export function adminView(params) {
+  const user = session.user;
+  if (!user || user.role !== 'admin') return notFoundView();
+
+  const items = [
+    { id: 'tracks', label: 'Titres' },
+    { id: 'albums', label: 'Albums' },
+    { id: 'accounts', label: 'Comptes' },
+  ];
+  const requested = params.get('tab') || 'tracks';
+  const active = items.some((item) => item.id === requested) ? requested : 'tracks';
+
+  const body = active === 'albums'
+    ? adminAlbumsPanel()
+    : active === 'accounts'
+      ? accountsPanel(user)
+      : adminTracksPanel();
+
+  return el('div', { class: 'page' },
+    el('header', { class: 'page-intro' },
+      el('span', { class: 'eyebrow', text: 'Administration' }),
+      el('h1', { text: 'Gestion de la musique' }),
+      el('p', { text: 'Importe des titres, corrige leurs informations, réorganise les albums et gère les comptes.' }),
+    ),
+    el('div', { class: 'settings' },
+      el('div', { class: 'settings-tabs', role: 'tablist' },
+        ...items.map((item) => el('button', {
+          class: `settings-tab${item.id === active ? ' active' : ''}`,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(item.id === active),
+          text: item.label,
+          onclick: () => { location.hash = `#/admin?tab=${item.id}`; },
+        })),
+      ),
+      body,
+    ),
+  );
+}
+
+function adminField(label, input, hint) {
+  return el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: label }),
+    input,
+    hint ? el('span', { class: 'field-hint', text: hint }) : null,
+  );
+}
+
+function adminThumb(item, fallback) {
+  if (item.hasCover) {
+    const id = item.coverTrackId || item.id;
+    return el('img', { class: 'admin-thumb', src: `/cover/${id}.jpg`, alt: '', loading: 'lazy' });
+  }
+  return el('span', { class: 'admin-thumb admin-thumb-empty', text: initials(fallback || item.title || '?') });
+}
+
+function adminReloadLibrary() {
+  Lib.load()
+    .then(() => refresh())
+    .catch(() => refresh());
+}
+
+function adminTracksPanel() {
+  const filter = el('input', {
+    class: 'input',
+    type: 'search',
+    placeholder: 'Filtrer par titre, artiste ou album',
+    'aria-label': 'Filtrer les titres',
+  });
+  const fileInput = el('input', { type: 'file', accept: 'audio/*,.flac,.m4a,.opus,.wav', multiple: true, hidden: true });
+  const progress = el('div', { class: 'admin-progress', hidden: true },
+    el('div', { class: 'admin-progress-bar' }, el('div', { class: 'admin-progress-fill' })),
+    el('span', { class: 'admin-progress-label' }),
+  );
+  const tableHost = el('div', {}, skeletonList(3));
+  let tracks = [];
+
+  const uploadButton = el('button', {
+    class: 'btn btn-primary btn-sm',
+    type: 'button',
+    'aria-label': 'Importer un titre',
+    title: 'Importer un titre',
+  }, icon('plus'), el('span', { text: 'Importer un titre' }));
+  uploadButton.addEventListener('click', () => fileInput.click());
+
+  const draw = () => {
+    const needle = filter.value.trim().toLowerCase();
+    const rows = needle
+      ? tracks.filter((track) => `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(needle))
+      : tracks;
+
+    if (!tracks.length) {
+      tableHost.replaceChildren(emptyState({
+        iconName: 'music',
+        title: 'Bibliothèque vide',
+        text: 'Importe un premier fichier audio pour commencer.',
+      }));
+      return;
+    }
+
+    const table = el('table', { class: 'users-table' },
+      el('thead', {}, el('tr', {},
+        el('th', { text: 'Titre' }),
+        el('th', { class: 'col-hide-sm', text: 'Album' }),
+        el('th', { class: 'col-hide-sm', text: 'Année' }),
+        el('th', { text: 'Durée' }),
+        el('th', { text: '' }),
+      )),
+    );
+    const body = el('tbody');
+    for (const track of rows) {
+      const button = el('button', {
+        class: 'icon-btn icon-btn-sm',
+        type: 'button',
+        'aria-label': `Gérer ${track.title}`,
+      }, icon('dots'));
+      button.addEventListener('click', () => adminTrackMenu(button, track, reload));
+
+      body.append(el('tr', {},
+        el('td', {},
+          el('div', { class: 'admin-track' },
+            adminThumb(track, track.title),
+            el('div', {},
+              el('div', { class: 'user-name', text: track.title }),
+              el('div', { class: 'user-login', text: track.artist }),
+            ),
+          ),
+        ),
+        el('td', { class: 'col-hide-sm', text: track.album || '—' }),
+        el('td', { class: 'col-hide-sm', text: track.year ? String(track.year) : '—' }),
+        el('td', { text: fmtTime(track.duration || 0) }),
+        el('td', {}, el('div', { class: 'table-actions' }, button)),
+      ));
+    }
+    table.append(body);
+    tableHost.replaceChildren(rows.length ? table : el('p', { class: 'admin-hint', text: 'Aucun titre ne correspond à ce filtre.' }));
+  };
+
+  const reload = async () => {
+    try {
+      const data = await adminApi.tracks();
+      tracks = data.tracks || [];
+      draw();
+    } catch (error) {
+      tableHost.replaceChildren(el('p', { class: 'form-error', text: error.message }));
+    }
+  };
+
+  const startUpload = (files) => {
+    if (!files.length) return;
+    const album = el('input', { class: 'input', placeholder: 'Nom de l’album', maxlength: '200' });
+    const artist = el('input', { class: 'input', placeholder: 'Artiste', maxlength: '200' });
+    openModal({
+      title: `Importer ${files.length} titre${files.length > 1 ? 's' : ''}`,
+      description: 'Les fichiers sont copiés dans la bibliothèque du serveur.',
+      content: el('div', {},
+        adminField('Album', album, 'Facultatif : laisse vide pour ranger dans « Imports ».'),
+        adminField('Artiste', artist, 'Facultatif : sinon les tags du fichier sont utilisés.'),
+      ),
+      actions: [
+        { label: 'Annuler', onClick: (close) => close() },
+        {
+          label: 'Importer',
+          variant: 'btn-primary',
+          onClick: async (close) => {
+            close();
+            const meta = { album: album.value.trim(), artist: artist.value.trim() };
+            progress.hidden = false;
+            const fill = progress.querySelector('.admin-progress-fill');
+            const label = progress.querySelector('.admin-progress-label');
+            let done = 0;
+            const failures = [];
+            for (const file of files) {
+              label.textContent = `${file.name} · ${done + 1}/${files.length}`;
+              fill.style.width = '0%';
+              try {
+                await adminApi.uploadTrack(file, meta, (ratio) => {
+                  fill.style.width = `${Math.round(ratio * 100)}%`;
+                });
+                done += 1;
+              } catch (error) {
+                failures.push(`${file.name} : ${error.message}`);
+              }
+            }
+            progress.hidden = true;
+            if (done) toast(`${done} titre${done > 1 ? 's' : ''} importé${done > 1 ? 's' : ''}`);
+            if (failures.length) toast(failures[0], 'error');
+            await Lib.load().catch(() => {});
+            refresh();
+            reload();
+          },
+        },
+      ],
+    });
+  };
+
+  fileInput.addEventListener('change', () => {
+    startUpload([...fileInput.files]);
+    fileInput.value = '';
+  });
+  filter.addEventListener('input', debounce(draw, 120));
+
+  reload();
+
+  return el('div', { class: 'section' },
+    el('section', { class: 'panel panel-wide' },
+      el('div', { class: 'panel-head' },
+        el('div', {},
+          el('h2', { text: 'Titres' }),
+          el('p', { text: 'Importe des fichiers audio, corrige le titre, l’artiste ou l’album de chaque piste.' }),
+        ),
+        el('div', { class: 'admin-actions' }, uploadButton, fileInput),
+      ),
+      el('div', { class: 'panel-body' }, filter, progress, tableHost),
+    ),
+  );
+}
+
+function adminTrackMenu(anchor, track, reload) {
+  openMenu(anchor, [
+    { label: 'Modifier le titre', icon: 'pencil', onClick: () => adminTrackDialog(track, reload) },
+    '-',
+    {
+      label: 'Supprimer le titre',
+      icon: 'trash',
+      danger: true,
+      onClick: async () => {
+        const confirmed = await confirmModal({
+          title: `Supprimer « ${track.title} » ?`,
+          description: 'Le fichier audio est supprimé du serveur. Cette action est définitive.',
+          confirmLabel: 'Supprimer',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await adminApi.removeTrack(track.id, true);
+          toast('Titre supprimé');
+          adminReloadLibrary();
+          reload();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      },
+    },
+  ]);
+}
+
+function adminTrackDialog(track, reload) {
+  const title = el('input', { class: 'input', value: track.title, maxlength: '200' });
+  const artist = el('input', { class: 'input', value: track.artist, maxlength: '200' });
+  const album = el('input', { class: 'input', value: track.album, maxlength: '200' });
+  const albumArtist = el('input', { class: 'input', value: track.albumArtist || track.artist, maxlength: '200' });
+  const year = el('input', { class: 'input', type: 'number', min: '0', max: '2999', value: track.year ? String(track.year) : '' });
+  const trackNo = el('input', { class: 'input', type: 'number', min: '0', value: track.trackNo ? String(track.trackNo) : '' });
+  const genre = el('input', { class: 'input', value: track.genre || '', maxlength: '120' });
+  const error = el('p', { class: 'form-error', hidden: true });
+
+  openModal({
+    title: 'Modifier le titre',
+    description: 'Les changements sont enregistrés dans la bibliothèque du serveur.',
+    wide: true,
+    content: el('div', { class: 'admin-form' },
+      adminField('Titre', title),
+      adminField('Artiste', artist),
+      adminField('Album', album),
+      adminField('Artiste de l’album', albumArtist),
+      adminField('Année', year),
+      adminField('N° de piste', trackNo),
+      adminField('Genre', genre),
+      error,
+    ),
+    actions: [
+      { label: 'Annuler', onClick: (close) => close() },
+      {
+        label: 'Enregistrer',
+        variant: 'btn-primary',
+        onClick: async (close) => {
+          try {
+            await adminApi.updateTrack(track.id, {
+              title: title.value.trim(),
+              artist: artist.value.trim(),
+              album: album.value.trim(),
+              albumArtist: albumArtist.value.trim(),
+              year: year.value ? Number(year.value) : 0,
+              trackNo: trackNo.value ? Number(trackNo.value) : 0,
+              genre: genre.value.trim(),
+            });
+            toast('Titre mis à jour');
+            close();
+            adminReloadLibrary();
+            reload();
+          } catch (err) {
+            error.textContent = err.message;
+            error.hidden = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
+function adminAlbumsPanel() {
+  const host = el('div', {}, skeletonList(3));
+  let albums = [];
+
+  const reload = async () => {
+    try {
+      const data = await adminApi.albums();
+      albums = data.albums || [];
+      draw();
+    } catch (error) {
+      host.replaceChildren(el('p', { class: 'form-error', text: error.message }));
+    }
+  };
+
+  const draw = () => {
+    if (!albums.length) {
+      host.replaceChildren(emptyState({ iconName: 'album', title: 'Aucun album', text: 'Importe des titres pour créer des albums.' }));
+      return;
+    }
+    const table = el('table', { class: 'users-table' },
+      el('thead', {}, el('tr', {},
+        el('th', { text: 'Album' }),
+        el('th', { class: 'col-hide-sm', text: 'Artiste' }),
+        el('th', { text: 'Titres' }),
+        el('th', { class: 'col-hide-sm', text: 'Année' }),
+        el('th', { text: '' }),
+      )),
+    );
+    const body = el('tbody');
+    for (const album of albums) {
+      const button = el('button', {
+        class: 'icon-btn icon-btn-sm',
+        type: 'button',
+        'aria-label': `Gérer ${album.title}`,
+      }, icon('dots'));
+      button.addEventListener('click', () => adminAlbumMenu(button, album, reload));
+
+      body.append(el('tr', {},
+        el('td', {},
+          el('div', { class: 'admin-track' },
+            adminThumb(album, album.title),
+            el('div', { class: 'user-name', text: album.title }),
+          ),
+        ),
+        el('td', { class: 'col-hide-sm', text: album.artist || '—' }),
+        el('td', { text: `${album.trackCount || 0}` }),
+        el('td', { class: 'col-hide-sm', text: album.year ? String(album.year) : '—' }),
+        el('td', {}, el('div', { class: 'table-actions' }, button)),
+      ));
+    }
+    table.append(body);
+    host.replaceChildren(table);
+  };
+
+  reload();
+
+  return el('div', { class: 'section' },
+    el('section', { class: 'panel panel-wide' },
+      el('div', { class: 'panel-head' },
+        el('div', {},
+          el('h2', { text: 'Albums' }),
+          el('p', { text: 'Renomme un album, change son artiste ou son année pour tous ses titres d’un coup.' }),
+        ),
+      ),
+      el('div', { class: 'panel-body' }, host),
+    ),
+  );
+}
+
+function adminAlbumMenu(anchor, album, reload) {
+  openMenu(anchor, [
+    { label: 'Modifier l’album', icon: 'pencil', onClick: () => adminAlbumDialog(album, reload) },
+    '-',
+    {
+      label: 'Supprimer l’album',
+      icon: 'trash',
+      danger: true,
+      onClick: async () => {
+        const confirmed = await confirmModal({
+          title: `Supprimer « ${album.title} » ?`,
+          description: `Les ${album.trackCount || 0} titres de cet album et leurs fichiers seront supprimés du serveur.`,
+          confirmLabel: 'Supprimer',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await adminApi.removeAlbum(album.id, true);
+          toast('Album supprimé');
+          adminReloadLibrary();
+          reload();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      },
+    },
+  ]);
+}
+
+function adminAlbumDialog(album, reload) {
+  const title = el('input', { class: 'input', value: album.title, maxlength: '200' });
+  const artist = el('input', { class: 'input', value: album.artist || '', maxlength: '200' });
+  const year = el('input', { class: 'input', type: 'number', min: '0', max: '2999', value: album.year ? String(album.year) : '' });
+  const genre = el('input', { class: 'input', value: album.genre || '', maxlength: '120' });
+  const error = el('p', { class: 'form-error', hidden: true });
+
+  openModal({
+    title: 'Modifier l’album',
+    description: 'Ces informations s’appliquent à tous les titres de l’album.',
+    content: el('div', {},
+      adminField('Nom de l’album', title),
+      adminField('Artiste', artist),
+      adminField('Année', year),
+      adminField('Genre', genre),
+      error,
+    ),
+    actions: [
+      { label: 'Annuler', onClick: (close) => close() },
+      {
+        label: 'Enregistrer',
+        variant: 'btn-primary',
+        onClick: async (close) => {
+          try {
+            await adminApi.updateAlbum(album.id, {
+              title: title.value.trim(),
+              artist: artist.value.trim(),
+              year: year.value ? Number(year.value) : 0,
+              genre: genre.value.trim(),
+            });
+            toast('Album mis à jour');
+            close();
+            adminReloadLibrary();
+            reload();
+          } catch (err) {
+            error.textContent = err.message;
+            error.hidden = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
 /* -------------------------------------------------------- téléchargements -- */
 
 export function downloadsView() {

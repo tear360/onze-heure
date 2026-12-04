@@ -406,8 +406,22 @@ public class MainActivity extends Activity implements Player.Listener {
         selectTab(TAB_LIBRARY);
     }
 
+    private AdminScreen adminScreen;
+
     void openAdmin() {
-        push(new AdminScreen(this));
+        adminScreen = new AdminScreen(this);
+        push(adminScreen);
+    }
+
+    /** Recharge le catalogue après une modification faite depuis l'admin. */
+    void reloadLibrary() {
+        if (Api.hasSession()) loadLibrary();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (adminScreen != null && adminScreen.onResult(requestCode, resultCode, data)) return;
     }
 
     void createPlaylist() {

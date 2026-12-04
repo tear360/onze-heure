@@ -36,6 +36,7 @@ final class Api {
     private static final String PREFS = "onzeheure.session";
     private static final int TIMEOUT_CONNECT = 12000;
     private static final int TIMEOUT_READ = 20000;
+    private static final int UPLOAD_TIMEOUT = 5 * 60 * 1000;
 
     private static Context context;
     private static String base = PRIMARY;
@@ -323,6 +324,123 @@ final class Api {
 
     static void adminDelete(String id) throws Failure, IOException {
         request("DELETE", "/api/admin/users/" + id, null);
+    }
+
+    /* -------------------------------------------------- gestion musicale -- */
+
+    static JSONArray adminTracks() throws Failure, IOException {
+        JSONObject response = request("GET", "/api/admin/tracks", null);
+        JSONArray tracks = response.optJSONArray("tracks");
+        return tracks == null ? new JSONArray() : tracks;
+    }
+
+    static JSONObject adminTrackUpdate(String id, JSONObject patch) throws Failure, IOException {
+        return request("PATCH", "/api/admin/tracks/" + encode(id), patch);
+    }
+
+    static void adminTrackDelete(String id, boolean deleteFile) throws Failure, IOException {
+        request("DELETE", "/api/admin/tracks/" + encode(id) + "?file=" + (deleteFile ? "1" : "0"), null);
+    }
+
+    static JSONArray adminAlbums() throws Failure, IOException {
+        JSONObject response = request("GET", "/api/admin/albums", null);
+        JSONArray albums = response.optJSONArray("albums");
+        return albums == null ? new JSONArray() : albums;
+    }
+
+    static JSONObject adminAlbumUpdate(String id, JSONObject patch) throws Failure, IOException {
+        return request("PATCH", "/api/admin/albums/" + encode(id), patch);
+    }
+
+    static void adminAlbumDelete(String id, boolean deleteFiles) throws Failure, IOException {
+        request("DELETE", "/api/admin/albums/" + encode(id) + "?files=" + (deleteFiles ? "1" : "0"), null);
+    }
+
+    /** Envoie un fichier audio brut (corps de la requête) vers la bibliothèque. */
+    static JSONObject adminUpload(InputStream input, long size, String filename, String album, String artist)
+            throws Failure, IOException {
+        StringBuilder path = new StringBuilder("/api/admin/upload?name=").append(encode(filename));
+        if (album != null && !album.isEmpty()) path.append("&album=").append(encode(album));
+        if (artist != null && !artist.isEmpty()) path.append("&artist=").append(encode(artist));
+
+        String first = base;
+        String second = PRIMARY.equals(first) ? FALLBACK : PRIMARY;
+        IOException last = null;
+        for (String candidate : new String[]{first, second}) {
+            boolean[] started = new boolean[]{false};
+            try {
+                JSONObject result = uploadOn(candidate, path.toString(), input, size, started);
+                rememberBase(candidate);
+                return result;
+            } catch (IOException error) {
+                last = error;
+                // Flux déjà consommé : inutile de réessayer sur l'autre adresse.
+                if (started[0]) break;
+            }
+        }
+        throw last == null ? new IOException("Serveur injoignable") : last;
+    }
+
+    private static JSONObject uploadOn(String origin, String path, InputStream input, long size, boolean[] started)
+            throws Failure, IOException {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(origin + path).openConnection();
+            connection.setConnectTimeout(TIMEOUT_CONNECT);
+            connection.setReadTimeout(UPLOAD_TIMEOUT);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Content-Type", "audio/mpeg");
+            connection.setRequestProperty("User-Agent", "OnzeHeureApp/" + BuildInfo.VERSION_NAME);
+            if (cookie != null && !cookie.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookie);
+            }
+            if (size > 0) {
+                connection.setFixedLengthStreamingMode(size);
+            } else {
+                connection.setChunkedStreamingMode(64 * 1024);
+            }
+
+            OutputStream output = connection.getOutputStream();
+            byte[] chunk = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(chunk)) != -1) {
+                started[0] = true;
+                output.write(chunk, 0, count);
+            }
+            output.flush();
+            output.close();
+            input.close();
+
+            int status = connection.getResponseCode();
+            String text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            JSONObject json = null;
+            if (text != null && !text.trim().isEmpty()) {
+                try {
+                    json = new JSONObject(text);
+                } catch (JSONException ignored) {
+                    json = null;
+                }
+            }
+            if (status >= 400) {
+                String message = json == null ? "Import impossible (" + status + ")"
+                        : json.optString("error", "Import impossible (" + status + ")");
+                String code = json == null ? null : json.optString("code", null);
+                throw new Failure(status, message, code);
+            }
+            return json == null ? new JSONObject() : json;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static String encode(String value) {
+        try {
+            return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException error) {
+            return value == null ? "" : value;
+        }
     }
 
     /* ------------------------------------------------------------- pochettes -- */

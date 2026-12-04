@@ -162,6 +162,26 @@ alors un bouton de mise à jour dans l'en-tête ; la mise à jour s'installe san
 passer par le Play Store. Sur le réseau local, elle se connecte directement au
 serveur lorsque l'adresse publique n'est pas joignable.
 
+## Administration
+
+Les comptes administrateurs (rôle `admin`) disposent d'un panneau **Administration**,
+accessible depuis la barre latérale du site et depuis **Compte → Administration**
+dans l'application Android. Il comporte trois onglets.
+
+- **Titres** : importe un ou plusieurs fichiers audio (glisser un fichier dans le
+  sélecteur), avec un album et un artiste facultatifs. Chaque ligne permet de
+  corriger le titre, l'artiste, l'album, l'artiste de l'album, l'année, le numéro
+  de piste et le genre, ou de supprimer le fichier du serveur.
+- **Albums** : renomme un album, change son artiste, son année ou son genre pour
+  tous ses titres en une fois, ou supprime l'album et ses fichiers.
+- **Comptes** : création, suspension temporaire (1 h, 7 jours, indéfinie),
+  désactivation, réactivation, réinitialisation de mot de passe et suppression.
+
+Les corrections sont conservées dans `server/data/overrides.json` et réappliquées
+après chaque scan : les tags des fichiers ne sont pas réécrits, mais le serveur
+ne perd pas les modifications. Un scan manuel reste possible avec
+`POST /api/rescan` (bouton ou requête authentifiée).
+
 ## Compte et sécurité
 
 - **Mot de passe** : modifiable dans **Paramètres → Sécurité**. Le changer ferme

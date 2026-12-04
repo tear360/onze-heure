@@ -39,7 +39,7 @@ function clean(value) {
 }
 
 /** Normalise une chaine pour comparer des genres (accents/casse). */
-function fold(value) {
+export function fold(value) {
   return String(value)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -265,6 +265,11 @@ export async function scanLibrary({ musicDirs, coversDir, cacheFile }) {
     await fsp.rename(tmp, cacheFile);
   }
 
+  return buildCollections(list, { musicDirs, extracted });
+}
+
+/** Reconstruit albums, artistes et genres à partir d'une liste de titres. */
+export function buildCollections(list, { musicDirs = [], extracted = 0 } = {}) {
   const albumMap = new Map();
   const artistMap = new Map();
   const genreMap = new Map();

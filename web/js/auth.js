@@ -1,4 +1,4 @@
-import { apiFetch } from './api.js';
+import { apiFetch, ApiError } from './api.js';
 
 const USER_CACHE_KEY = 'onzeheure.user.v1';
 
@@ -71,10 +71,47 @@ export const authApi = {
   },
 };
 
+function uploadRequest(file, { album, artist } = {}, onProgress) {
+  return new Promise((resolve, reject) => {
+    const params = new URLSearchParams({ name: file.name });
+    if (album) params.set('album', album);
+    if (artist) params.set('artist', artist);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/admin/upload?${params.toString()}`);
+    xhr.setRequestHeader('Content-Type', file.type || 'audio/mpeg');
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.upload.onprogress = (event) => {
+      if (onProgress && event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let payload = {};
+      try { payload = JSON.parse(xhr.responseText || '{}'); } catch { payload = {}; }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(payload);
+      else reject(new ApiError(payload.error || `Erreur ${xhr.status}`, xhr.status, payload.code));
+    };
+    xhr.onerror = () => reject(new ApiError('Envoi impossible : vérifie ta connexion.', 0, 'network'));
+    xhr.send(file);
+  });
+}
+
 export const adminApi = {
   list() { return apiFetch('/api/admin/users'); },
   create(user) { return apiFetch('/api/admin/users', { method: 'POST', body: user }); },
   update(id, patch) { return apiFetch(`/api/admin/users/${id}`, { method: 'PATCH', body: patch }); },
   setPassword(id, password) { return apiFetch(`/api/admin/users/${id}/password`, { method: 'POST', body: { password } }); },
   remove(id) { return apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' }); },
+
+  tracks() { return apiFetch('/api/admin/tracks'); },
+  updateTrack(id, patch) { return apiFetch(`/api/admin/tracks/${id}`, { method: 'PATCH', body: patch }); },
+  removeTrack(id, deleteFile = true) {
+    return apiFetch(`/api/admin/tracks/${id}?file=${deleteFile ? '1' : '0'}`, { method: 'DELETE' });
+  },
+  uploadTrack(file, meta, onProgress) { return uploadRequest(file, meta, onProgress); },
+
+  albums() { return apiFetch('/api/admin/albums'); },
+  updateAlbum(id, patch) { return apiFetch(`/api/admin/albums/${id}`, { method: 'PATCH', body: patch }); },
+  removeAlbum(id, deleteFiles = true) {
+    return apiFetch(`/api/admin/albums/${id}?files=${deleteFiles ? '1' : '0'}`, { method: 'DELETE' });
+  },
 };

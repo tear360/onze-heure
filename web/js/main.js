@@ -68,6 +68,7 @@ function routeNode(route) {
     case 'genre': return views.genreView(decodeURIComponent(arg || ''));
     case 'playlist': return views.playlistView(arg);
     case 'settings': return views.settingsView(route.params);
+    case 'admin': return views.adminView(route.params);
     default: return views.notFoundView();
   }
 }
@@ -115,6 +116,9 @@ function renderAccount() {
   if (!user) return;
   dom.avatar.textContent = initials(user.name || user.username).toUpperCase().slice(0, 2);
   dom.accountName.textContent = user.name;
+
+  const adminNav = document.getElementById('adminNav');
+  if (adminNav) adminNav.hidden = user.role !== 'admin';
 }
 
 async function logout() {
@@ -135,6 +139,7 @@ function openAccountMenu() {
   ];
 
   if (user?.role === 'admin') {
+    items.push({ label: 'Administration', icon: 'shield', onClick: () => { location.hash = '#/admin'; } });
     items.push({ label: 'Gérer les comptes', icon: 'users', onClick: () => { location.hash = '#/settings?tab=accounts'; } });
   }
 

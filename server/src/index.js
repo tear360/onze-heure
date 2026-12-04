@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { scanLibrary, AUDIO_MIME } from './scan.js';
+import { scanLibrary, AUDIO_MIME, buildCollections, hashId, fold, AUDIO_EXT } from './scan.js';
 import { Auth, AuthError, accountState, verifyPassword } from './auth.js';
 import { Enrichment } from './enrich.js';
 
@@ -82,6 +82,51 @@ let scanning = false;
 let lastScanAt = 0;
 const gzipCache = new Map();
 
+// Corrections manuelles (titre, album, année…) appliquées après chaque scan :
+// les tags du fichier ne sont jamais réécrits, mais le serveur s'en souvient.
+const OVERRIDES_FILE = path.join(DATA_DIR, 'overrides.json');
+let overrides = {};
+
+async function loadOverrides() {
+  try {
+    const parsed = JSON.parse(await fsp.readFile(OVERRIDES_FILE, 'utf8'));
+    overrides = parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    overrides = {};
+  }
+}
+
+async function persistOverrides() {
+  const tmp = `${OVERRIDES_FILE}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify(overrides), 'utf8');
+  await fsp.rename(tmp, OVERRIDES_FILE);
+}
+
+function rememberOverride(track) {
+  overrides[track.id] = {
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    albumArtist: track.albumArtist,
+    year: track.year,
+    genre: track.genre,
+    trackNo: track.trackNo,
+    disc: track.disc,
+  };
+}
+
+function applyOverrides(tracks) {
+  for (const track of tracks) {
+    const patch = overrides[track.id];
+    if (!patch) continue;
+    Object.assign(track, patch);
+    track.albumArtist = track.albumArtist || track.artist;
+    track.artistId = hashId(`artist:${fold(track.artist)}`);
+    track.albumId = hashId(`album:${fold(track.albumArtist)}|${fold(track.album)}`);
+  }
+  return tracks;
+}
+
 /* ------------------------------------------------------------- bibliothèque -- */
 
 function publicTrack({ file, ...rest }) {
@@ -124,7 +169,11 @@ async function runScan(reason) {
       coversDir: COVERS_DIR,
       cacheFile: path.join(DATA_DIR, 'probe-cache.json'),
     });
-    library = next;
+    applyOverrides(next.tracks);
+    library = buildCollections(next.tracks, {
+      musicDirs: MUSIC_DIRS,
+      extracted: next.stats ? next.stats.extractedCovers || 0 : 0,
+    });
     rebuildIndex();
     enrichment.attachLibrary(library);
     enrichment.applyCovers();
@@ -514,6 +563,89 @@ async function handleAuthRoutes(req, res, pathname) {
   return false;
 }
 
+/* ------------------------------------------------- gestion de la musique -- */
+
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+const TRACK_TEXT_FIELDS = ['title', 'artist', 'album', 'albumArtist', 'genre'];
+
+function safeSegment(value, fallback) {
+  const clean = String(value || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clean.slice(0, 120) || fallback;
+}
+
+/** Recalcule albums, artistes, genres et index après une modification manuelle. */
+async function refreshLibrary() {
+  library = buildCollections(library.tracks, { musicDirs: MUSIC_DIRS, extracted: 0 });
+  rebuildIndex();
+  enrichment.attachLibrary(library);
+  enrichment.applyCovers();
+  gzipCache.clear();
+  await persistLibrary();
+  await persistOverrides();
+}
+
+function musicFileOrThrow(track) {
+  const resolved = path.resolve(track.file || '');
+  const inside = MUSIC_DIRS.some((dir) => resolved === dir || resolved.startsWith(`${dir}${path.sep}`));
+  if (!inside) throw new AuthError('Ce fichier sort de la bibliothèque musicale.', 400, 'outside');
+  return resolved;
+}
+
+function applyTrackPatch(track, body) {
+  for (const field of TRACK_TEXT_FIELDS) {
+    if (body[field] === undefined) continue;
+    const value = String(body[field] || '').trim().slice(0, 200);
+    if (field === 'title' && !value) throw new AuthError('Le titre ne peut pas être vide.', 400, 'title');
+    track[field] = value || (field === 'album' ? 'Sans album' : field === 'artist' || field === 'albumArtist' ? 'Artiste inconnu' : '');
+  }
+  if (body.trackNo !== undefined) track.trackNo = Math.max(0, Number.parseInt(body.trackNo, 10) || 0);
+  if (body.disc !== undefined) track.disc = Math.max(1, Number.parseInt(body.disc, 10) || 1);
+  if (body.year !== undefined) {
+    const year = Number.parseInt(String(body.year).replace(/\D/g, ''), 10);
+    track.year = Number.isFinite(year) && year > 1000 && year < 3000 ? year : 0;
+  }
+  if (!track.albumArtist) track.albumArtist = track.artist;
+  track.artistId = hashId(`artist:${fold(track.artist)}`);
+  track.albumId = hashId(`album:${fold(track.albumArtist)}|${fold(track.album)}`);
+  rememberOverride(track);
+}
+
+/** Écrit le corps de la requête dans un fichier temporaire, avec plafond de taille. */
+async function saveUpload(req, target) {
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const tmp = `${target}.part`;
+  const out = fs.createWriteStream(tmp);
+  let size = 0;
+  await new Promise((resolve, reject) => {
+    const fail = (error) => {
+      req.unpipe(out);
+      out.destroy();
+      fsp.rm(tmp, { force: true }).catch(() => {});
+      reject(error);
+    };
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_UPLOAD_BYTES) {
+        fail(new AuthError('Fichier trop volumineux (512 Mo maximum).', 413, 'too_large'));
+      }
+    });
+    req.on('error', fail);
+    req.on('aborted', () => fail(new AuthError('Envoi interrompu.', 400, 'aborted')));
+    out.on('error', fail);
+    out.on('finish', () => resolve(size));
+    req.pipe(out);
+  });
+  if (!size) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw new AuthError('Fichier vide.', 400, 'empty');
+  }
+  await fsp.rename(tmp, target);
+  return size;
+}
+
 async function handleAdminRoutes(req, res, pathname) {
   if (!pathname.startsWith('/api/admin/')) return false;
   if (!req.session) throw new AuthError('Session expirée, reconnecte-toi.', 401, 'unauthenticated');
@@ -523,6 +655,139 @@ async function handleAdminRoutes(req, res, pathname) {
     throw new AuthError('Accès réservé aux administrateurs.', 403, 'forbidden');
   }
 
+  /* --- titres --- */
+  if (pathname === '/api/admin/tracks' && req.method === 'GET') {
+    sendJson(res, 200, { tracks: library.tracks.map(publicTrack) });
+    return true;
+  }
+
+  if (pathname === '/api/admin/upload' && req.method === 'POST') {
+    const params = new URL(req.url || '/', 'http://localhost').searchParams;
+    const rawName = path.basename(String(params.get('name') || 'titre.mp3'));
+    const ext = path.extname(rawName).toLowerCase();
+    if (!AUDIO_EXT.has(ext)) {
+      throw new AuthError('Format audio non pris en charge.', 400, 'unsupported');
+    }
+    const baseName = safeSegment(path.basename(rawName, ext), 'titre');
+    const albumDir = safeSegment(params.get('album'), 'Imports');
+    const musicDir = MUSIC_DIRS[0];
+    if (!musicDir) throw new AuthError('Aucun dossier musical configuré.', 500, 'no_music_dir');
+
+    let target = path.join(musicDir, albumDir, `${baseName}${ext}`);
+    let counter = 2;
+    while (fs.existsSync(target)) {
+      target = path.join(musicDir, albumDir, `${baseName} (${counter})${ext}`);
+      counter += 1;
+    }
+
+    await saveUpload(req, target);
+    await runScan('upload');
+    const added = library.tracks.find((track) => path.resolve(track.file) === path.resolve(target));
+    if (!added) throw new AuthError('Le fichier a été enregistré mais n’a pas pu être indexé.', 500, 'scan');
+
+    const albumName = String(params.get('album') || '').trim();
+    const artistName = String(params.get('artist') || '').trim();
+    if (albumName || artistName) {
+      applyTrackPatch(added, { ...(albumName ? { album: albumName } : {}), ...(artistName ? { artist: artistName, albumArtist: artistName } : {}) });
+      await refreshLibrary();
+    }
+    const saved = library.tracks.find((track) => track.id === added.id) || added;
+    sendJson(res, 201, {
+      track: publicTrack(saved),
+      album: library.albums.find((album) => album.id === saved.albumId) || null,
+    });
+    return true;
+  }
+
+  const trackMatch = /^\/api\/admin\/tracks\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (trackMatch) {
+    const track = trackIndex.get(trackMatch[1]);
+    if (!track) throw new AuthError('Titre introuvable.', 404, 'not_found');
+
+    if (req.method === 'PATCH') {
+      applyTrackPatch(track, await readJson(req));
+      await refreshLibrary();
+      const saved = trackIndex.get(track.id) || track;
+      sendJson(res, 200, {
+        track: publicTrack(saved),
+        album: library.albums.find((album) => album.id === saved.albumId) || null,
+      });
+      return true;
+    }
+
+    if (req.method === 'DELETE') {
+      const file = musicFileOrThrow(track);
+      const unlink = new URL(req.url || '/', 'http://localhost').searchParams.get('file') !== '0';
+      delete overrides[track.id];
+      if (unlink) await fsp.rm(file, { force: true });
+      if (unlink) await runScan('suppression');
+      else {
+        library.tracks = library.tracks.filter((candidate) => candidate.id !== track.id);
+        await refreshLibrary();
+      }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+  }
+
+  /* --- albums --- */
+  if (pathname === '/api/admin/albums' && req.method === 'GET') {
+    sendJson(res, 200, { albums: library.albums });
+    return true;
+  }
+
+  const albumMatch = /^\/api\/admin\/albums\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (albumMatch) {
+    const album = library.albums.find((candidate) => candidate.id === albumMatch[1]);
+    if (!album) throw new AuthError('Album introuvable.', 404, 'not_found');
+    const tracks = album.trackIds.map((id) => trackIndex.get(id)).filter(Boolean);
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      const title = body.title !== undefined ? String(body.title).trim().slice(0, 200) : null;
+      if (title !== null && !title) throw new AuthError('Le nom de l’album ne peut pas être vide.', 400, 'title');
+      for (const track of tracks) {
+        const patch = {};
+        if (title !== null) patch.album = title;
+        if (body.artist !== undefined) {
+          patch.albumArtist = String(body.artist).trim() || 'Artiste inconnu';
+          patch.artist = patch.albumArtist;
+        }
+        if (body.year !== undefined) patch.year = body.year;
+        if (body.genre !== undefined) patch.genre = body.genre;
+        applyTrackPatch(track, patch);
+      }
+      await refreshLibrary();
+      const saved = library.albums.find((candidate) => candidate.id === album.id)
+        || library.albums.find((candidate) => candidate.trackIds.some((id) => album.trackIds.includes(id)))
+        || null;
+      sendJson(res, 200, { album: saved, updated: tracks.length });
+      return true;
+    }
+
+    if (req.method === 'DELETE') {
+      const removeFiles = new URL(req.url || '/', 'http://localhost').searchParams.get('files') !== '0';
+      let removed = 0;
+      for (const track of tracks) {
+        delete overrides[track.id];
+        if (removeFiles) {
+          await fsp.rm(musicFileOrThrow(track), { force: true }).catch(() => {});
+        }
+        removed += 1;
+      }
+      await persistOverrides();
+      if (removeFiles) await runScan('album supprimé');
+      else {
+        const ids = new Set(tracks.map((track) => track.id));
+        library.tracks = library.tracks.filter((track) => !ids.has(track.id));
+        await refreshLibrary();
+      }
+      sendJson(res, 200, { ok: true, removed });
+      return true;
+    }
+  }
+
+  /* --- comptes --- */
   if (pathname === '/api/admin/users' && req.method === 'GET') {
     sendJson(res, 200, { users: auth.users().map((user) => auth.publicUser(user)) });
     return true;
@@ -769,6 +1034,7 @@ async function boot() {
   await fsp.mkdir(DATA_DIR, { recursive: true });
   await computeAssetVersion(true);
   await auth.load();
+  await loadOverrides();
 
   await enrichment.load();
 
