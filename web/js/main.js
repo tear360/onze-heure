@@ -1,13 +1,13 @@
-import { el, icon, fmtTime, debounce } from './util.js';
+import { el, icon, fmtTime, debounce, initials } from './util.js';
 import { Lib } from './api.js';
+import { session, authApi } from './auth.js';
 import { store } from './store.js';
 import { player } from './player.js';
-import { artContent, toast } from './ui.js';
+import { artwork, openMenu, promptModal, toast } from './ui.js';
 import * as views from './views.js';
 
 const dom = {
-  main: document.getElementById('main'),
-  view: document.getElementById('view'),
+  main: document.getElementById('view'),
   player: document.getElementById('player'),
   nowCover: document.getElementById('nowCover'),
   nowTitle: document.getElementById('nowTitle'),
@@ -36,9 +36,11 @@ const dom = {
   menuBtn: document.getElementById('menuBtn'),
   sidebarClose: document.getElementById('sidebarClose'),
   playlists: document.getElementById('playlists'),
-  sidebarFoot: document.getElementById('sidebarFoot'),
-  topbarRight: document.getElementById('topbarRight'),
-  toasts: document.getElementById('toasts'),
+  sideFoot: document.getElementById('sideFoot'),
+  topbarActions: document.getElementById('topbarActions'),
+  accountBtn: document.getElementById('accountBtn'),
+  avatar: document.getElementById('avatar'),
+  accountName: document.getElementById('accountName'),
 };
 
 /* ------------------------------------------------------------------ route -- */
@@ -58,11 +60,12 @@ function routeNode(route) {
     case 'search': return views.searchView(route.params);
     case 'mix': return views.mixView();
     case 'liked': return views.likedView();
-    case 'library': return views.libraryView();
+    case 'library': return views.libraryView(route.params);
     case 'album': return views.albumView(arg);
     case 'artist': return views.artistView(arg);
     case 'genre': return views.genreView(decodeURIComponent(arg || ''));
     case 'playlist': return views.playlistView(arg);
+    case 'settings': return views.settingsView(route.params);
     default: return views.notFoundView();
   }
 }
@@ -75,8 +78,8 @@ function setActiveNav(route) {
     const active = target === '/' ? route.path === '/' : route.path.startsWith(target);
     link.classList.toggle('active', active);
   }
-  for (const link of document.querySelectorAll('.playlist-link')) {
-    link.classList.toggle('active', link.getAttribute('href') === `#${route.path}` && route.path !== '/');
+  for (const link of document.querySelectorAll('.playlist-item')) {
+    link.classList.toggle('active', link.getAttribute('href') === `#${route.path}`);
   }
 }
 
@@ -86,63 +89,94 @@ function render() {
   currentPath = route.path;
 
   try {
-    dom.view.replaceChildren(routeNode(route));
+    dom.main.replaceChildren(routeNode(route));
   } catch (error) {
     console.error(error);
-    dom.view.replaceChildren(views.notFoundView('Une erreur est survenue'));
+    dom.main.replaceChildren(views.notFoundView('Une erreur est survenue'));
   }
 
   setActiveNav(route);
   syncRows();
 
+  // La barre de recherche reflète la requête affichée par la page Recherche.
+  if (route.path === '/search') dom.search.value = route.params.get('q') || '';
+
   if (changedPage) dom.main.scrollTop = 0;
 
-  if (route.path === '/search') {
-    const query = route.params.get('q') || '';
-    if (document.activeElement !== dom.search) dom.search.value = query;
-  }
   closeSidebar();
 }
 
-/* -------------------------------------------------------------- bibliothèque */
+/* --------------------------------------------------------------- compte ---- */
 
-function skeleton() {
-  const grid = el('div', { class: 'grid' },
-    ...Array.from({ length: 8 }, () => el('div', { class: 'skeleton skeleton-card' })));
-  dom.view.replaceChildren(grid);
+function renderAccount() {
+  const user = session.user;
+  if (!user) return;
+  dom.avatar.textContent = initials(user.name || user.username).toUpperCase().slice(0, 2);
+  dom.accountName.textContent = user.name;
 }
 
+async function logout() {
+  try {
+    await authApi.logout();
+  } catch {
+    /* la session est peut-être déjà expirée */
+  }
+  location.href = '/login';
+}
+
+function openAccountMenu() {
+  const user = session.user;
+  const items = [
+    { label: user ? `${user.name} · @${user.username}` : 'Compte' },
+    '-',
+    { label: 'Paramètres du compte', icon: 'settings', onClick: () => { location.hash = '#/settings'; } },
+  ];
+
+  if (user?.role === 'admin') {
+    items.push({ label: 'Gérer les comptes', icon: 'users', onClick: () => { location.hash = '#/settings?tab=accounts'; } });
+  }
+
+  items.push('-', { label: 'Se déconnecter', icon: 'logout', danger: true, onClick: logout });
+  openMenu(dom.accountBtn, items);
+}
+
+/* ------------------------------------------------------------ bibliothèque -- */
+
 async function boot() {
-  skeleton();
+  dom.main.replaceChildren(el('div', { class: 'grid' },
+    ...Array.from({ length: 8 }, () => el('div', { class: 'skeleton skeleton-art' }))));
+
+  try {
+    const me = await authApi.me();
+    if (!me.authenticated) {
+      location.replace('/login');
+      return;
+    }
+    session.set(me.user);
+  } catch {
+    location.replace('/login');
+    return;
+  }
+
+  store.init(session.user.id);
+  player.setVolume(store.state.volume, false);
+  player.applyMuted();
+
   try {
     await Lib.load();
   } catch (error) {
-    console.error(error);
-    renderOffline(error);
+    document.getElementById('view').replaceChildren(views.notFoundView('Bibliothèque indisponible'));
+    toast(error.message, 'error');
     return;
   }
+
+  renderAccount();
   renderPlaylists();
   renderFooter();
   render();
   syncPlayer();
   syncVolume();
   syncShuffleRepeat();
-  if (Lib.data.stats?.tracks > 0) {
-    document.title = `Onze Heure — ${Lib.data.stats.tracks} titres`;
-  }
-}
-
-function renderOffline(error) {
-  dom.view.replaceChildren(el('div', { class: 'empty' },
-    icon('music'),
-    el('h3', { text: 'Serveur injoignable' }),
-    el('p', { text: `Impossible de charger la bibliothèque (${error.message}). Vérifie que le serveur Onze Heure tourne, puis réessaie.` }),
-    el('button', {
-      class: 'btn btn-primary',
-      type: 'button',
-      onclick: () => boot(),
-    }, el('span', { text: 'Réessayer' })),
-  ));
 }
 
 /* ---------------------------------------------------------------- playlists */
@@ -150,36 +184,36 @@ function renderOffline(error) {
 function renderPlaylists() {
   dom.playlists.replaceChildren();
   if (!store.state.playlists.length) {
-    dom.playlists.append(el('div', { class: 'playlist-empty', text: 'Aucune playlist. Clique sur + pour en créer une.' }));
+    dom.playlists.append(el('div', { class: 'side-hint', text: 'Aucune playlist pour l’instant.' }));
     return;
   }
   for (const playlist of store.state.playlists) {
-    dom.playlists.append(el('a', {
-      class: 'playlist-link',
-      href: `#/playlist/${playlist.id}`,
-    }, el('span', { class: 'dot' }), el('span', { text: playlist.name })));
+    dom.playlists.append(el('a', { class: 'playlist-item', href: `#/playlist/${playlist.id}` },
+      icon('music'),
+      el('span', { text: playlist.name }),
+    ));
   }
   setActiveNav(parseRoute());
 }
 
 function renderFooter() {
   const stats = Lib.data?.stats || {};
-  dom.sidebarFoot.replaceChildren(
-    el('div', {}, el('span', { class: 'count', text: String(stats.tracks || 0) }), ' titres · ',
-      el('span', { class: 'count', text: String(stats.albums || 0) }), ' albums'),
-    el('div', { text: `Serveur local · ${Lib.data?.generatedAt ? new Date(Lib.data.generatedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—'}` }),
+  dom.sideFoot.replaceChildren(
+    el('div', {}, el('span', { class: 'count', text: String(stats.tracks || 0) }), ' titres',
+      ' · ', el('span', { class: 'count', text: String(stats.albums || 0) }), ' albums'),
+    el('div', { text: stats.duration ? `${Math.round(stats.duration / 60)} min de musique` : 'Bibliothèque vide' }),
   );
 }
 
-/* ------------------------------------------------------------------ player -- */
+/* ------------------------------------------------------------------ lecteur -- */
 
 function syncRows() {
   const currentId = player.current?.id;
-  for (const row of document.querySelectorAll('.tr')) {
+  for (const row of document.querySelectorAll('.track')) {
     const isCurrent = row.dataset.trackId === currentId;
     row.classList.toggle('is-current', isCurrent);
     row.classList.toggle('is-playing', isCurrent && player.isPlaying);
-    const mini = row.querySelector('.mini-play');
+    const mini = row.querySelector('.num-play');
     if (mini) mini.replaceChildren(icon(isCurrent && player.isPlaying ? 'pause' : 'play'));
   }
   for (const item of document.querySelectorAll('.queue-item')) {
@@ -193,7 +227,7 @@ function syncPlayer() {
   dom.player.dataset.state = track ? (playing ? 'playing' : 'paused') : 'idle';
 
   if (track) {
-    dom.nowCover.replaceChildren(artContent(track));
+    dom.nowCover.replaceChildren(artwork(track));
     dom.nowTitle.textContent = track.title;
     dom.nowArtist.textContent = track.artist;
     dom.nowTitle.onclick = () => { location.hash = `#/album/${track.albumId}`; };
@@ -206,9 +240,9 @@ function syncPlayer() {
     dom.playBtn.setAttribute('aria-label', playing ? 'Mettre en pause' : 'Lecture');
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
   } else {
-    dom.nowCover.replaceChildren(el('div', { class: 'art-fallback', text: '11' }));
-    dom.nowTitle.textContent = 'Rien en lecture';
-    dom.nowArtist.textContent = 'Choisis un titre';
+    dom.nowCover.replaceChildren(el('span', { class: 'art-letter', text: '11' }));
+    dom.nowTitle.textContent = 'Aucune lecture';
+    dom.nowArtist.textContent = 'Sélectionne un titre';
     dom.nowLike.disabled = true;
     dom.nowLike.classList.remove('is-liked');
     dom.playBtn.replaceChildren(icon('play'));
@@ -225,11 +259,8 @@ function syncTime() {
   dom.seekTrack.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
   dom.tCur.textContent = fmtTime(time);
   dom.tDur.textContent = fmtTime(duration);
-
-  try {
-    const buffered = player.audioBufferedEnd?.();
-    if (buffered && duration) dom.seekBuffer.style.width = `${Math.min(1, buffered / duration) * 100}%`;
-  } catch { /* noop */ }
+  const buffered = player.audioBufferedEnd();
+  if (buffered && duration) dom.seekBuffer.style.width = `${Math.min(1, buffered / duration) * 100}%`;
 }
 
 function syncVolume() {
@@ -249,35 +280,33 @@ function syncShuffleRepeat() {
 }
 
 function renderQueue() {
-  const queue = player.queue;
   dom.queueBody.replaceChildren();
-  if (!queue.length) {
-    dom.queueBody.append(el('div', { class: 'playlist-empty', text: 'La file est vide.' }));
+  if (!player.queue.length) {
+    dom.queueBody.append(el('p', { class: 'side-hint', text: 'La file est vide.' }));
     return;
   }
-  queue.forEach((trackId, index) => {
+  player.queue.forEach((trackId, index) => {
     const track = Lib.track(trackId);
     if (!track) return;
-    const item = el('div', {
+    dom.queueBody.append(el('div', {
       class: `queue-item${index === player.pos ? ' is-current' : ''}`,
       dataset: { trackId },
       role: 'button',
       tabindex: '0',
       onclick: () => player.jumpTo(index),
     },
-    el('div', { class: 'tr-cover' }, artContent(track)),
+    el('div', { class: 'track-cover' }, artwork(track)),
     el('div', { class: 'q-meta' },
       el('div', { class: 'q-title', text: track.title }),
       el('div', { class: 'q-sub', text: track.artist }),
     ),
     el('button', {
-      class: 'icon-btn',
+      class: 'icon-btn icon-btn-sm',
       type: 'button',
       'aria-label': 'Retirer de la file',
       onclick: (event) => { event.stopPropagation(); player.removeFromQueue(index); renderQueue(); },
     }, icon('close')),
-    );
-    dom.queueBody.append(item);
+    ));
   });
 }
 
@@ -311,7 +340,7 @@ function bindSlider(element, onChange) {
   });
 }
 
-/* ------------------------------------------------------------------- boot --- */
+/* ------------------------------------------------------------------- shell -- */
 
 function closeSidebar() {
   dom.sidebar.classList.remove('open');
@@ -326,13 +355,7 @@ function openSidebar() {
 function bindEvents() {
   window.addEventListener('hashchange', render);
   window.addEventListener('oh:refresh', render);
-
-  window.addEventListener('storage', (event) => {
-    if (event.key === 'onzeheure.v1') {
-      renderPlaylists();
-      syncPlayer();
-    }
-  });
+  window.addEventListener('oh:account', renderAccount);
 
   store.subscribe(() => {
     renderPlaylists();
@@ -343,12 +366,9 @@ function bindEvents() {
 
   dom.search.addEventListener('input', debounce(() => {
     const value = dom.search.value.trim();
-    if (value) {
-      location.hash = `#/search?q=${encodeURIComponent(value)}`;
-    } else if (parseRoute().path === '/search') {
-      location.hash = '#/search';
-    }
-  }, 220));
+    if (value) location.hash = `#/search?q=${encodeURIComponent(value)}`;
+    else if (parseRoute().path === '/search') location.hash = '#/search';
+  }, 240));
 
   dom.search.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -367,9 +387,15 @@ function bindEvents() {
   dom.menuBtn.addEventListener('click', openSidebar);
   dom.sidebarClose.addEventListener('click', closeSidebar);
   dom.scrim.addEventListener('click', closeSidebar);
+  dom.accountBtn.addEventListener('click', openAccountMenu);
 
-  document.getElementById('newPlaylistBtn').addEventListener('click', () => {
-    const name = window.prompt('Nom de la playlist', 'Ma playlist');
+  document.getElementById('newPlaylistBtn').addEventListener('click', async () => {
+    const name = await promptModal({
+      title: 'Nouvelle playlist',
+      label: 'Nom de la playlist',
+      placeholder: 'Ma playlist',
+      confirmLabel: 'Créer',
+    });
     if (!name) return;
     const playlist = store.createPlaylist(name);
     renderPlaylists();
@@ -383,21 +409,21 @@ function bindEvents() {
 
   dom.shuffleBtn.addEventListener('click', () => {
     store.setShuffle(!store.state.shuffle);
-    toast(store.state.shuffle ? 'Aléatoire activé' : 'Aléatoire désactivé', 'shuffle');
+    toast(store.state.shuffle ? 'Lecture aléatoire activée' : 'Lecture aléatoire désactivée');
   });
 
   dom.repeatBtn.addEventListener('click', () => {
     const order = ['off', 'all', 'one'];
     const next = order[(order.indexOf(store.state.repeat) + 1) % order.length];
     store.setRepeat(next);
-    toast(next === 'off' ? 'Répétition désactivée' : next === 'all' ? 'Répéter la file' : 'Répéter le titre', 'repeat');
+    toast(next === 'off' ? 'Répétition désactivée' : next === 'all' ? 'Répéter la file' : 'Répéter le titre');
   });
 
   dom.nowLike.addEventListener('click', () => {
     const track = player.current;
     if (!track) return;
     const liked = store.toggleLike(track.id);
-    toast(liked ? 'Ajouté à tes titres aimés' : 'Retiré des titres aimés', 'heart');
+    toast(liked ? 'Ajouté aux titres aimés' : 'Retiré des titres aimés');
     syncPlayer();
   });
 
@@ -411,15 +437,12 @@ function bindEvents() {
   bindSlider(dom.seekTrack, (ratio) => player.seekRatio(ratio));
   bindSlider(dom.volTrack, (ratio) => player.setVolume(ratio));
 
-  player.setVolume(store.state.volume, false);
-  player.audioEl().muted = store.state.muted;
-
   player.on('change', syncPlayer);
   player.on('state', syncPlayer);
   player.on('time', syncTime);
   player.on('queue', () => { syncRows(); if (!dom.queueDrawer.hidden) renderQueue(); });
   player.on('volume', syncVolume);
-  player.on('error', () => toast('Lecture impossible pour ce fichier', 'close'));
+  player.on('error', () => toast('Lecture impossible pour ce fichier', 'error'));
 
   document.addEventListener('keydown', (event) => {
     const active = document.activeElement;
@@ -466,13 +489,15 @@ function bindEvents() {
   });
 }
 
-/* ------------------------------------------------------- mise à jour APK --- */
+/* -------------------------------------------------------- mise à jour APK -- */
 
 function showUpdateChip(info) {
-  const data = typeof info === 'string' ? safeParse(info) : info;
-  if (!data || !data.versionName) return;
-  const existing = document.getElementById('updateChip');
-  if (existing) existing.remove();
+  let data = info;
+  if (typeof info === 'string') {
+    try { data = JSON.parse(info); } catch { return; }
+  }
+  if (!data?.versionName) return;
+  document.getElementById('updateChip')?.remove();
 
   const chip = el('button', {
     class: 'update-chip',
@@ -481,7 +506,7 @@ function showUpdateChip(info) {
     title: `Version ${data.versionName} disponible`,
     onclick: () => {
       try {
-        if (window.OnzeHeureApp && window.OnzeHeureApp.installUpdate) window.OnzeHeureApp.installUpdate();
+        if (window.OnzeHeureApp?.installUpdate) window.OnzeHeureApp.installUpdate();
         else window.open(data.url, '_blank');
       } catch (error) {
         console.error(error);
@@ -489,24 +514,18 @@ function showUpdateChip(info) {
     },
   }, icon('download'), el('span', { text: `v${data.versionName}` }));
 
-  dom.topbarRight.append(chip);
-}
-
-function safeParse(value) {
-  try { return JSON.parse(value); } catch { return null; }
+  dom.topbarActions.prepend(chip);
 }
 
 window.onzeHeureUpdate = showUpdateChip;
-window.onzeHeureToast = (message) => toast(String(message), 'download');
+window.onzeHeureToast = (message) => toast(String(message));
 
 /* --------------------------------------------------------------------- go -- */
 
 bindEvents();
-renderPlaylists();
-renderFooter();
 boot();
 
-if (window.OnzeHeureApp && window.OnzeHeureApp.getPendingUpdate) {
+if (window.OnzeHeureApp?.getPendingUpdate) {
   try {
     const pending = window.OnzeHeureApp.getPendingUpdate();
     if (pending) showUpdateChip(pending);

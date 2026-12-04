@@ -5,18 +5,17 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { scanLibrary, AUDIO_MIME } from './scan.js';
+import { Auth, AuthError, accountState, verifyPassword } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-// Ports d'écoute : 6767 est la cible configurée dans le tunnel Cloudflare,
-// 3300 reste le port historique utilisé par l'application Android en secours.
+// 6767 = cible configurée dans le tunnel Cloudflare ; 3300 = secours réseau local.
 const PORTS = (process.env.PORTS || process.env.PORT || '6767,3300')
   .split(',')
   .map((value) => Number.parseInt(value.trim(), 10))
   .filter((value) => Number.isFinite(value) && value > 0);
-// Vide = écoute sur toutes les interfaces en IPv4 *et* IPv6 (cloudflared
-// résout « localhost » en ::1).
+// Vide = toutes les interfaces, IPv4 et IPv6 (cloudflared résout localhost en ::1).
 const HOST = process.env.HOST || '';
 const WEB_DIR = path.resolve(process.env.WEB_DIR || path.join(ROOT, '..', 'web'));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
@@ -26,6 +25,34 @@ const MUSIC_DIRS = (process.env.MUSIC_DIRS || '/DATA/Media/Music')
   .filter(Boolean);
 const SCAN_INTERVAL_MS = Number(process.env.SCAN_INTERVAL_MS || 5 * 60 * 1000);
 const COVERS_DIR = path.join(DATA_DIR, 'covers');
+const COOKIE_NAME = 'oh_session';
+
+// Version des ressources front, dérivée de la date de modification la plus récente.
+// Injectée dans les pages HTML pour que chaque déploiement contourne les caches
+// (navigateur et Cloudflare) au lieu de servir d'anciens fichiers pendant des heures.
+let ASSET_VERSION = 'dev';
+let assetVersionAt = 0;
+
+/** Recalcule la version au plus toutes les 3 s : un déploiement de fichiers web est
+ *  pris en compte sans redémarrer le service. */
+async function computeAssetVersion(force = false) {
+  if (!force && Date.now() - assetVersionAt < 3000) return;
+  assetVersionAt = Date.now();
+  let newest = 0;
+  async function walk(dir) {
+    const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (/\.(js|css|html|svg|webmanifest)$/i.test(entry.name)) {
+        const info = await fsp.stat(full).catch(() => null);
+        if (info) newest = Math.max(newest, info.mtimeMs);
+      }
+    }
+  }
+  await walk(WEB_DIR);
+  ASSET_VERSION = newest ? Math.round(newest).toString(36) : 'dev';
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -45,11 +72,14 @@ const MIME = {
 };
 const TEXT_TYPES = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.webmanifest', '.txt']);
 
+const auth = new Auth({ dataDir: DATA_DIR });
 let library = { tracks: [], albums: [], artists: [], genres: [], stats: {}, generatedAt: null };
 let trackIndex = new Map();
 let scanning = false;
 let lastScanAt = 0;
 const gzipCache = new Map();
+
+/* ------------------------------------------------------------- bibliothèque -- */
 
 function publicTrack({ file, ...rest }) {
   return rest;
@@ -69,7 +99,7 @@ async function loadLibrary() {
       return true;
     }
   } catch {
-    /* pas de bibliothèque encore */
+    /* pas encore de bibliothèque */
   }
   return false;
 }
@@ -121,8 +151,10 @@ function libraryPayload() {
   });
 }
 
-function sendJson(res, status, body, headers = {}) {
-  const buffer = Buffer.from(body, 'utf8');
+/* ------------------------------------------------------------------ HTTP ---- */
+
+function sendJson(res, status, payload, headers = {}) {
+  const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': buffer.length,
@@ -131,6 +163,85 @@ function sendJson(res, status, body, headers = {}) {
   });
   res.end(buffer);
 }
+
+function sendError(res, error) {
+  if (error instanceof AuthError) {
+    sendJson(res, error.status, { error: error.message, code: error.code });
+    return;
+  }
+  console.error('[http]', error);
+  sendJson(res, 500, { error: 'Erreur serveur' });
+}
+
+function parseCookies(header) {
+  const cookies = {};
+  for (const part of String(header || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    const key = part.slice(0, index).trim();
+    if (!key) continue;
+    cookies[key] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return cookies;
+}
+
+function sessionCookie(token, expiresAt, secure) {
+  const maxAge = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+function clearCookie() {
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+function isSecure(req) {
+  return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+}
+
+/** Refuse les mutations venues d'une autre origine (CSRF). */
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+async function readJson(req, limit = 64 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AuthError('Requête trop volumineuse.', 413, 'too_large');
+    chunks.push(chunk);
+  }
+  if (!size) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new AuthError('Corps de requête invalide.', 400, 'bad_json');
+  }
+}
+
+async function toQr(text) {
+  try {
+    const module = await import('qrcode');
+    const lib = module.default || module;
+    return await lib.toDataURL(text, {
+      margin: 1,
+      width: 220,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#000000', light: '#ffffff' },
+    });
+  } catch (error) {
+    console.warn('[2fa] génération du QR impossible :', error.message);
+    return null;
+  }
+}
+
+/* --------------------------------------------------------------- fichiers --- */
 
 function serveRange(req, res, file, type) {
   let stat;
@@ -147,8 +258,7 @@ function serveRange(req, res, file, type) {
   const baseHeaders = {
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=86400',
-    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'private, max-age=86400',
   };
 
   if (range) {
@@ -181,10 +291,7 @@ function serveRange(req, res, file, type) {
       'Content-Range': `bytes ${start}-${end}/${total}`,
       'Content-Length': end - start + 1,
     });
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
+    if (req.method === 'HEAD') { res.end(); return; }
     const stream = fs.createReadStream(file, { start, end });
     stream.on('error', () => res.destroy());
     stream.pipe(res);
@@ -192,17 +299,18 @@ function serveRange(req, res, file, type) {
   }
 
   res.writeHead(200, { ...baseHeaders, 'Content-Length': total });
-  if (req.method === 'HEAD') {
-    res.end();
-    return;
-  }
+  if (req.method === 'HEAD') { res.end(); return; }
   const stream = fs.createReadStream(file);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
 }
 
-async function serveStatic(req, res, urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0]);
+async function serveStatic(req, res, urlPath, fallback = '/index.html') {
+  await computeAssetVersion();
+  let decoded = decodeURIComponent(urlPath.split('?')[0]);
+  const versioned = /^\/a\/([A-Za-z0-9]+)(\/.*)$/.exec(decoded);
+  const immutable = Boolean(versioned) && versioned[1] === ASSET_VERSION;
+  if (versioned) decoded = versioned[2];
   let relative = decoded.replace(/^\/+/, '');
   if (relative === '' || relative.endsWith('/')) relative += 'index.html';
   let file = path.resolve(WEB_DIR, relative);
@@ -214,8 +322,7 @@ async function serveStatic(req, res, urlPath) {
 
   let stat = await fsp.stat(file).catch(() => null);
   if (!stat || stat.isDirectory()) {
-    // Route inconnue : on renvoie la coquille de l'application (routing côté client).
-    file = path.join(WEB_DIR, 'index.html');
+    file = path.join(WEB_DIR, fallback);
     stat = await fsp.stat(file).catch(() => null);
     if (!stat) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -227,12 +334,27 @@ async function serveStatic(req, res, urlPath) {
   const ext = path.extname(file).toLowerCase();
   const type = MIME[ext] || 'application/octet-stream';
   const etag = `W/"${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
+  // Le code de l'application doit toujours être revalidé : sinon un déploiement
+  // reste invisible pendant des heures (cache navigateur + cache Cloudflare).
+  const cacheControl = immutable
+    ? 'public, max-age=31536000, immutable'
+    : TEXT_TYPES.has(ext) ? 'no-cache' : 'public, max-age=604800';
   const headers = {
     'Content-Type': type,
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    'Cache-Control': cacheControl,
     ETag: etag,
     'X-Content-Type-Options': 'nosniff',
   };
+
+  // Les pages HTML portent la version des ressources : pas d'ETag, elles changent
+  // dès qu'un fichier du front est modifié.
+  if (ext === '.html') {
+    const raw = await fsp.readFile(file, 'utf8');
+    const body = Buffer.from(raw.split('%%V%%').join(ASSET_VERSION), 'utf8');
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Content-Length': body.length });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
 
   if (req.headers['if-none-match'] === etag) {
     res.writeHead(304, headers);
@@ -258,13 +380,233 @@ async function serveStatic(req, res, urlPath) {
   }
 
   res.writeHead(200, { ...headers, 'Content-Length': stat.size });
-  if (req.method === 'HEAD') {
-    res.end();
-    return;
-  }
+  if (req.method === 'HEAD') { res.end(); return; }
   const stream = fs.createReadStream(file);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
+}
+
+/* ------------------------------------------------------------------- routes - */
+
+function isPublicPath(pathname) {
+  if (pathname === '/login' || pathname === '/login.html') return true;
+  if (pathname === '/favicon.svg' || pathname === '/health') return true;
+  if (pathname === '/api/auth/login' || pathname === '/api/auth/me' || pathname === '/api/auth/logout') return true;
+  // Ressources statiques : aucun secret, nécessaires à l'écran de connexion.
+  return /^\/(css|js|assets|fonts)\//.test(pathname)
+    || /^\/a\/[A-Za-z0-9]+\//.test(pathname)
+    || /^\/[a-z0-9-]+\.(css|js|png|jpg|jpeg|svg|ico|webmanifest|woff2)$/i.test(pathname);
+}
+
+async function handleAuthRoutes(req, res, pathname) {
+  if (!pathname.startsWith('/api/auth/')) return false;
+  // Le corps n'est lu qu'ici : les routes admin lisent le leur.
+  const body = req.method === 'POST' ? await readJson(req) : {};
+
+  if (pathname === '/api/auth/me' && req.method === 'GET') {
+    sendJson(res, 200, {
+      authenticated: Boolean(req.session),
+      user: req.session ? auth.publicUser(req.session.user) : null,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    const username = String(body.username || '').trim();
+    const key = auth.rateKey(req, username);
+
+    if (auth.tooManyAttempts(key)) {
+      throw new AuthError('Trop de tentatives. Réessaie dans quelques minutes.', 429, 'rate_limited');
+    }
+
+    try {
+      const user = await auth.checkCredentials(username, String(body.password || ''));
+
+      if (auth.needsTotp(user) && !body.code) {
+        sendJson(res, 200, { totpRequired: true });
+        return true;
+      }
+
+      if (auth.needsTotp(user)) {
+        const step = auth.checkTotp(user, body.code);
+        user.totp.lastStep = step;
+        await auth.saveUser(user);
+      }
+
+      const { token, expiresAt } = await auth.createSession(user, req);
+      auth.clearFailures(key);
+      res.setHeader('Set-Cookie', sessionCookie(token, expiresAt, isSecure(req)));
+      sendJson(res, 200, { user: auth.publicUser(user) });
+      return true;
+    } catch (error) {
+      auth.registerFailure(key);
+      throw error;
+    }
+  }
+
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    await auth.destroySession(req.cookies[COOKIE_NAME]);
+    res.setHeader('Set-Cookie', clearCookie());
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  if (!req.session) {
+    throw new AuthError('Session expirée, reconnecte-toi.', 401, 'unauthenticated');
+  }
+
+  const user = req.session.user;
+
+  if (pathname === '/api/auth/name' && req.method === 'POST') {
+    await auth.updateUser(user.id, { name: body.name });
+    sendJson(res, 200, { user: auth.publicUser(auth.user(user.id)) });
+    return true;
+  }
+
+  if (pathname === '/api/auth/password' && req.method === 'POST') {
+    if (!verifyPassword(String(body.current || ''), user.password)) {
+      throw new AuthError('Mot de passe actuel incorrect.', 400, 'current_password');
+    }
+    await auth.setPassword(user.id, body.password);
+    const { token, expiresAt } = await auth.createSession(user, req);
+    res.setHeader('Set-Cookie', sessionCookie(token, expiresAt, isSecure(req)));
+    sendJson(res, 200, { ok: true, sessionsCleared: true });
+    return true;
+  }
+
+  if (pathname === '/api/auth/2fa/start' && req.method === 'POST') {
+    if (!verifyPassword(String(body.password || ''), user.password)) {
+      throw new AuthError('Mot de passe incorrect.', 400, 'current_password');
+    }
+    const secret = auth.startTotp(user);
+    await auth.saveUser(user);
+    const uri = auth.otpauth(user, secret);
+    const qr = await toQr(uri);
+    sendJson(res, 200, { secret, uri, qr });
+    return true;
+  }
+
+  if (pathname === '/api/auth/2fa/enable' && req.method === 'POST') {
+    await auth.enableTotp(user, body.code);
+    sendJson(res, 200, { user: auth.publicUser(user) });
+    return true;
+  }
+
+  if (pathname === '/api/auth/2fa/disable' && req.method === 'POST') {
+    if (!verifyPassword(String(body.password || ''), user.password)) {
+      throw new AuthError('Mot de passe incorrect.', 400, 'current_password');
+    }
+    await auth.disableTotp(user);
+    sendJson(res, 200, { user: auth.publicUser(user) });
+    return true;
+  }
+
+  return false;
+}
+
+async function handleAdminRoutes(req, res, pathname) {
+  if (!pathname.startsWith('/api/admin/')) return false;
+  if (!req.session) throw new AuthError('Session expirée, reconnecte-toi.', 401, 'unauthenticated');
+
+  const viewer = req.session.user;
+  if (viewer.role !== 'admin') {
+    throw new AuthError('Accès réservé aux administrateurs.', 403, 'forbidden');
+  }
+
+  if (pathname === '/api/admin/users' && req.method === 'GET') {
+    sendJson(res, 200, { users: auth.users().map((user) => auth.publicUser(user)) });
+    return true;
+  }
+
+  if (pathname === '/api/admin/users' && req.method === 'POST') {
+    const body = await readJson(req);
+    const user = await auth.createUser({
+      name: body.name,
+      username: body.username,
+      password: body.password,
+      role: body.role,
+    });
+    sendJson(res, 201, { user: auth.publicUser(user) });
+    return true;
+  }
+
+  const match = /^\/api\/admin\/users\/([A-Za-z0-9_-]+)(\/password)?$/.exec(pathname);
+  if (match) {
+    const targetId = match[1];
+    const isPassword = Boolean(match[2]);
+    const target = auth.user(targetId);
+    if (!target) throw new AuthError('Compte introuvable.', 404, 'not_found');
+
+    if (isPassword && req.method === 'POST') {
+      const body = await readJson(req);
+      await auth.setPassword(target.id, body.password);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      if (target.id === viewer.id && (body.status !== undefined || body.role !== undefined)) {
+        throw new AuthError('Tu ne peux pas modifier ton propre statut ou rôle.', 409, 'self');
+      }
+      const user = await auth.updateUser(target.id, body);
+      sendJson(res, 200, { user: auth.publicUser(user) });
+      return true;
+    }
+
+    if (req.method === 'DELETE') {
+      if (target.id === viewer.id) {
+        throw new AuthError('Tu ne peux pas supprimer ton propre compte.', 409, 'self');
+      }
+      await auth.deleteUser(target.id);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function handleApi(req, res, url) {
+  const pathname = url.pathname;
+
+  if (await handleAuthRoutes(req, res, pathname)) return true;
+  if (await handleAdminRoutes(req, res, pathname)) return true;
+
+  // Tout le reste est privé : bibliothèque, scan, métadonnées.
+  if (!req.session) throw new AuthError('Authentification requise.', 401, 'unauthenticated');
+
+  if (pathname === '/api/library' && req.method === 'GET') {
+    const payload = libraryPayload();
+    if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
+      const buffer = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 6 });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Content-Length': buffer.length,
+        'Cache-Control': 'no-store',
+        Vary: 'Accept-Encoding',
+      });
+      res.end(buffer);
+      return true;
+    }
+    sendJson(res, 200, JSON.parse(payload));
+    return true;
+  }
+
+  if (pathname === '/api/rescan' && req.method === 'POST') {
+    if (req.session.user.role !== 'admin') {
+      throw new AuthError('Accès réservé aux administrateurs.', 403, 'forbidden');
+    }
+    if (Date.now() - lastScanAt < 15000 && !scanning) {
+      throw new AuthError('Scan trop récent.', 429, 'too_soon');
+    }
+    runScan('manuel');
+    sendJson(res, 202, { ok: true, started: true });
+    return true;
+  }
+
+  return false;
 }
 
 const servers = [];
@@ -274,60 +616,59 @@ const requestHandler = async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+
   res.on('finish', () => {
     const ms = Date.now() - started;
-    if (pathname.startsWith('/api') || pathname.startsWith('/stream') || ms > 500) {
+    if (pathname.startsWith('/api') || ms > 500) {
       console.log(`${req.method} ${pathname} ${res.statusCode} ${ms}ms`);
     }
   });
 
   try {
-    if (pathname === '/health' || pathname === '/api/health') {
-      sendJson(res, 200, JSON.stringify({
-        ok: true,
-        tracks: library.stats.tracks || 0,
-        scanning,
-        generatedAt: library.generatedAt,
-        uptime: Math.round(process.uptime()),
-      }));
+    req.cookies = parseCookies(req.headers.cookie);
+    const session = auth.sessionUser(req.cookies[COOKIE_NAME]);
+    req.session = session;
+
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) {
+      throw new AuthError('Origine non autorisée.', 403, 'csrf');
+    }
+
+    if (pathname === '/health') {
+      sendJson(res, 200, { ok: true });
       return;
     }
 
-    if (pathname === '/api/library') {
-      const body = libraryPayload();
-      if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
-        const buffer = zlib.gzipSync(Buffer.from(body, 'utf8'), { level: 6 });
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Encoding': 'gzip',
-          'Content-Length': buffer.length,
-          'Cache-Control': 'no-store',
-          Vary: 'Accept-Encoding',
-        });
-        res.end(buffer);
-        return;
+    if (pathname.startsWith('/api/')) {
+      const handled = await handleApi(req, res, url);
+      if (!handled) {
+        if (!session) throw new AuthError('Authentification requise.', 401, 'unauthenticated');
+        sendJson(res, 404, { error: 'Route inconnue' });
       }
-      sendJson(res, 200, body);
       return;
     }
 
-    if (pathname === '/api/rescan' && req.method === 'POST') {
-      if (Date.now() - lastScanAt < 15000 && !scanning) {
-        sendJson(res, 429, JSON.stringify({ ok: false, error: 'Scan trop récent' }));
+    if (!session) {
+      if (isPublicPath(pathname)) {
+        if (pathname === '/login') {
+          await serveStatic(req, res, '/login.html');
+          return;
+        }
+        // Une ressource publique absente ne doit pas servir l'application.
+        await serveStatic(req, res, pathname, '/login.html');
         return;
       }
-      runScan('manuel');
-      sendJson(res, 202, JSON.stringify({ ok: true, started: true }));
+      const target = url.pathname + url.search;
+      res.writeHead(302, { Location: `/login?next=${encodeURIComponent(target)}`, 'Cache-Control': 'no-store' });
+      res.end();
       return;
     }
 
-    if (pathname === '/api/track' && url.searchParams.get('id')) {
-      const track = trackIndex.get(url.searchParams.get('id'));
-      if (!track) {
-        sendJson(res, 404, JSON.stringify({ error: 'Titre inconnu' }));
-        return;
-      }
-      sendJson(res, 200, JSON.stringify(publicTrack(track)));
+    if (pathname === '/login' || pathname === '/login.html') {
+      res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' });
+      res.end();
       return;
     }
 
@@ -353,7 +694,7 @@ const requestHandler = async (req, res) => {
       }
       res.writeHead(200, {
         'Content-Type': 'image/jpeg',
-        'Cache-Control': 'public, max-age=604800',
+        'Cache-Control': 'private, max-age=604800',
         'Content-Length': fs.statSync(cover).size,
       });
       if (req.method === 'HEAD') { res.end(); return; }
@@ -369,11 +710,11 @@ const requestHandler = async (req, res) => {
 
     await serveStatic(req, res, pathname);
   } catch (error) {
-    console.error('[http]', error);
-    if (!res.headersSent) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    if (res.headersSent) {
+      res.end();
+      return;
     }
-    res.end('Erreur serveur');
+    sendError(res, error);
   }
 };
 
@@ -385,6 +726,9 @@ function listeningLogger(port) {
 
 async function boot() {
   await fsp.mkdir(DATA_DIR, { recursive: true });
+  await computeAssetVersion(true);
+  await auth.load();
+
   const loaded = await loadLibrary();
   if (!loaded) {
     console.log('[boot] aucune bibliothèque, scan initial…');
@@ -423,7 +767,6 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     console.log(`\n[onze-heure] ${signal} → arrêt`);
     for (const instance of servers) instance.close();
     setTimeout(() => process.exit(0), 300);
-    setTimeout(() => process.exit(0), 2000);
   });
 }
 

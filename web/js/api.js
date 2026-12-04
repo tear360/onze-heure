@@ -1,19 +1,50 @@
+export class ApiError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Fetch JSON avec gestion centralisée de la session expirée. */
+export async function apiFetch(path, { method = 'GET', body } = {}) {
+  const response = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try { payload = JSON.parse(text); } catch { payload = null; }
+  }
+
+  // 401 sur l'écran de connexion = identifiants ou code refusé, pas une session perdue.
+  if (response.status === 401 && !path.startsWith('/api/auth/login')) {
+    if (!location.pathname.startsWith('/login')) location.assign('/login');
+  }
+
+  if (!response.ok) {
+    throw new ApiError(payload?.error || `Erreur ${response.status}`, response.status, payload?.code);
+  }
+
+  return payload || {};
+}
+
 export const Lib = {
   data: null,
   tracks: new Map(),
   albums: new Map(),
   artists: new Map(),
-  loadedAt: 0,
 
   async load() {
-    const response = await fetch('/api/library', { headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error(`Bibliothèque indisponible (${response.status})`);
-    const data = await response.json();
+    const data = await apiFetch('/api/library');
     this.data = data;
     this.tracks = new Map((data.tracks || []).map((track) => [track.id, track]));
     this.albums = new Map((data.albums || []).map((album) => [album.id, album]));
     this.artists = new Map((data.artists || []).map((artist) => [artist.id, artist]));
-    this.loadedAt = Date.now();
     return data;
   },
 
@@ -32,12 +63,9 @@ export const Lib = {
   },
 
   allTracks() { return this.data?.tracks || []; },
+  allAlbums() { return this.data?.albums || []; },
+  allArtists() { return this.data?.artists || []; },
 
-  newest(limit = 14) {
-    return [...this.allTracks()].sort((a, b) => b.addedAt - a.addedAt).slice(0, limit);
-  },
-
-  /* Couverture : pochettes extraites des fichiers, sinon dégradé calculé côté client. */
   coverUrl(item) {
     if (!item || item.hasCover !== true) return null;
     const id = item.coverTrackId || item.id;
@@ -51,12 +79,11 @@ export const Lib = {
 
 export function searchLibrary(query) {
   const needle = String(query || '').trim().toLowerCase();
-  if (!needle) return { tracks: [], albums: [], artists: [], genres: [] };
+  if (!needle) return { tracks: [], albums: [], artists: [] };
   const matches = (value) => String(value || '').toLowerCase().includes(needle);
   return {
-    tracks: Lib.allTracks().filter((t) => matches(t.title) || matches(t.artist) || matches(t.album)).slice(0, 60),
-    albums: (Lib.data?.albums || []).filter((a) => matches(a.title) || matches(a.artist)).slice(0, 24),
-    artists: (Lib.data?.artists || []).filter((a) => matches(a.name)).slice(0, 24),
-    genres: (Lib.data?.genres || []).filter((g) => matches(g.name)).slice(0, 8),
+    tracks: Lib.allTracks().filter((t) => matches(t.title) || matches(t.artist) || matches(t.album)),
+    albums: Lib.allAlbums().filter((a) => matches(a.title) || matches(a.artist)),
+    artists: Lib.allArtists().filter((a) => matches(a.name)),
   };
 }

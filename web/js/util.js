@@ -10,8 +10,7 @@ export function el(tag, props = {}, ...children) {
         if (prop.startsWith('--')) node.style.setProperty(prop, val);
         else node.style[prop] = val;
       }
-    }
-    else if (key === 'dataset') Object.assign(node.dataset, value);
+    } else if (key === 'dataset') Object.assign(node.dataset, value);
     else if (key === 'attrs') {
       for (const [name, val] of Object.entries(value)) {
         if (val === false || val === null || val === undefined) continue;
@@ -35,9 +34,10 @@ export function append(node, children) {
   return node;
 }
 
-export function icon(name, extraClass) {
+export function icon(name, className) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  if (extraClass) svg.setAttribute('class', extraClass);
+  if (className) svg.setAttribute('class', className);
+  svg.setAttribute('aria-hidden', 'true');
   const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
   use.setAttribute('href', `#i-${name}`);
   svg.append(use);
@@ -70,34 +70,12 @@ export function plural(count, singular, pluralForm) {
   return `${count} ${count > 1 ? (pluralForm || `${singular}s`) : singular}`;
 }
 
-/** Étiquette horloge : 11:01, 11:02… pour numéroter les titres. */
-export function clockLabel(index) {
-  return `11:${pad2((index % 59) + 1)}`;
-}
-
-export function hashString(value) {
-  let hash = 2166136261;
-  const text = String(value);
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return Math.abs(hash);
-}
-
-export function gradientFor(seed, spread = 26) {
-  const hash = hashString(seed);
-  const hue = hash % 360;
-  const hue2 = (hue + spread + (hash >> 8) % 40) % 360;
-  return `linear-gradient(142deg, hsl(${hue} 62% 52%) 0%, hsl(${hue2} 58% 26%) 100%)`;
-}
-
 export function initials(name) {
   const text = String(name || '?').replace(/\s+/g, ' ').trim();
   if (!text) return '?';
   const parts = text.split(' ');
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  if (parts.length === 1) return parts[0].slice(0, 2);
+  return parts[0][0] + parts[parts.length - 1][0];
 }
 
 export function debounce(fn, delay = 180) {
@@ -108,8 +86,23 @@ export function debounce(fn, delay = 180) {
   };
 }
 
-export function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[char]));
+export function formatDate(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatDateTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export function timeOfDayGreeting() {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'Bonjour';
+  if (hour >= 12 && hour < 18) return 'Bon après-midi';
+  return 'Bonsoir';
 }

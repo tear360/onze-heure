@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'onzeheure.v1';
+const BASE_KEY = 'onzeheure.v2';
 
 const defaults = () => ({
   likes: [],
@@ -11,40 +11,48 @@ const defaults = () => ({
   searches: [],
 });
 
-function read() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults();
-    const parsed = JSON.parse(raw);
-    return { ...defaults(), ...parsed };
-  } catch {
-    return defaults();
+let state = defaults();
+let storageKey = `${BASE_KEY}.anon`;
+const listeners = new Set();
+
+function emit() {
+  for (const listener of listeners) {
+    try { listener(state); } catch (error) { console.error(error); }
   }
 }
 
-const state = read();
-const listeners = new Set();
-
 function persist() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
-    /* quota / navigation privée */
+    /* quota ou navigation privée */
   }
-  for (const listener of listeners) {
-    try { listener(state); } catch { /* ignore */ }
-  }
+  emit();
 }
 
 export const store = {
   get state() { return state; },
+  get key() { return storageKey; },
+
+  /** Namespace par compte : deux utilisateurs du même navigateur ne partagent rien. */
+  init(userId) {
+    storageKey = `${BASE_KEY}.${userId || 'anon'}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      state = raw ? { ...defaults(), ...JSON.parse(raw) } : defaults();
+    } catch {
+      state = defaults();
+    }
+    emit();
+    return state;
+  },
 
   subscribe(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
 
-  /* ------------------------------------------------------------- likes -- */
+  /* ---------------------------------------------------------------- likes -- */
   isLiked(trackId) { return state.likes.includes(trackId); },
 
   toggleLike(trackId) {
@@ -55,17 +63,12 @@ export const store = {
     return index < 0;
   },
 
-  likedTracks() {
-    const ids = state.likes;
-    return ids;
-  },
-
-  /* ---------------------------------------------------------- playlists -- */
+  /* ------------------------------------------------------------ playlists -- */
   playlist(id) { return state.playlists.find((p) => p.id === id) || null; },
 
   createPlaylist(name, trackIds = []) {
     const playlist = {
-      id: `pl-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      id: `pl-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
       name: String(name || 'Nouvelle playlist').slice(0, 60),
       trackIds: [...trackIds],
       createdAt: Date.now(),
@@ -110,7 +113,7 @@ export const store = {
     persist();
   },
 
-  /* ------------------------------------------------------------ réglages -- */
+  /* ------------------------------------------------------------- réglages -- */
   setVolume(value) {
     state.volume = Math.min(1, Math.max(0, value));
     if (state.volume > 0) state.muted = false;

@@ -9,7 +9,6 @@ class Player {
     this.pos = -1;
     this.context = '';
     this.handlers = new Map();
-    this.loading = false;
     this.failed = new Set();
 
     audio.preload = 'metadata';
@@ -66,7 +65,6 @@ class Player {
     }
   }
 
-  /* Charge la file et démarre éventuellement la lecture. */
   setQueue(trackIds, startIndex = 0, context = '', autoplay = true) {
     const ids = (trackIds || []).filter((id) => Lib.track(id));
     if (!ids.length) return;
@@ -209,6 +207,11 @@ class Player {
     this.emit('volume');
   }
 
+  applyMuted() {
+    audio.muted = Boolean(store.state.muted);
+    this.emit('volume');
+  }
+
   onEnded() {
     this.next(true);
     this.emit('state');
@@ -222,7 +225,11 @@ class Player {
     else if (wasCurrent) {
       this.pos = Math.min(this.pos, this.queue.length - 1);
       if (this.queue.length) this.load(true, this.isPlaying);
-      else { this.pos = -1; audio.removeAttribute('src'); audio.load(); }
+      else {
+        this.pos = -1;
+        audio.removeAttribute('src');
+        audio.load();
+      }
     }
     this.emit('queue');
     this.emit('change');

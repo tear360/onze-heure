@@ -1,11 +1,17 @@
-import { el, icon, fmtLong, gradientFor, plural } from './util.js';
+import {
+  el, icon, fmtTime, fmtLong, plural, timeOfDayGreeting, formatDate, formatDateTime, debounce,
+} from './util.js';
 import { Lib, searchLibrary } from './api.js';
+import { session, authApi, adminApi } from './auth.js';
 import { store } from './store.js';
 import { player } from './player.js';
 import {
-  albumCard, artistCard, clockFace, emptyState, pageHead,
-  sectionEntry, toast, trackCard, trackList,
+  albumCard, artistCard, confirmModal, emptyState, mosaicCover, openMenu, openModal, pageHead,
+  playlistCard, promptModal, sectionEntry, skeletonGrid, skeletonList, tabs, toast, trackCard,
+  trackList, refresh,
 } from './ui.js';
+
+/* ---------------------------------------------------------------- helpers -- */
 
 function shuffled(ids) {
   const copy = [...ids];
@@ -16,184 +22,358 @@ function shuffled(ids) {
   return copy;
 }
 
-export function playMix() {
-  const ids = shuffled(Lib.allTracks().map((track) => track.id));
-  if (!ids.length) {
-    toast('Aucun titre dans la bibliothèque', 'music');
+function playAll(tracks, label, { shuffle = false } = {}) {
+  if (!tracks.length) {
+    toast('Rien à lire ici', 'error');
     return;
   }
-  player.setQueue(ids, 0, 'Le mix de 11h');
-  toast('Mix de 11h lancé');
+  const ids = tracks.map((track) => track.id);
+  player.setQueue(shuffle ? shuffled(ids) : ids, 0, label);
 }
 
-function playButton(tracks, label, options = {}) {
+function playButton(tracks, label, { small = false } = {}) {
   return el('button', {
-    class: `play-fab${options.small ? ' small' : ''}`,
+    class: `play-fab${small ? ' play-fab-sm' : ''}`,
     type: 'button',
     'aria-label': `Lire ${label}`,
-    onclick: () => {
-      if (!tracks.length) {
-        toast('Rien à lire ici', 'music');
-        return;
-      }
-      const ids = options.shuffle ? shuffled(tracks.map((t) => t.id)) : tracks.map((t) => t.id);
-      player.setQueue(ids, 0, label);
-    },
+    onclick: () => playAll(tracks, label),
   }, icon('play'));
 }
 
-function ghostButton(label, iconName, onClick) {
-  return el('button', { class: 'btn btn-ghost', type: 'button', onclick: onClick },
+function secondaryButton(label, iconName, onClick, variant = 'btn-secondary') {
+  return el('button', { class: `btn ${variant}`, type: 'button', onclick: onClick },
     iconName ? icon(iconName) : null, el('span', { text: label }));
+}
+
+export function playMix() {
+  const tracks = Lib.allTracks();
+  if (!tracks.length) {
+    toast('Aucun titre dans la bibliothèque', 'error');
+    return;
+  }
+  player.setQueue(shuffled(tracks.map((track) => track.id)), 0, 'Mix de 11h');
+  toast('Mix de 11h lancé');
+}
+
+function mixBanner() {
+  return el('div', { class: 'mix-banner' },
+    el('div', { class: 'mix-icon' }, icon('clock')),
+    el('div', { class: 'mix-text' },
+      el('h2', { text: 'Le mix de 11h' }),
+      el('p', { text: 'Un tirage aléatoire dans toute la bibliothèque, à chaque lancement.' }),
+    ),
+    el('button', { class: 'btn btn-primary', type: 'button', onclick: playMix },
+      icon('play'), el('span', { text: 'Lancer' })),
+  );
 }
 
 function libraryEmpty() {
   const dirs = (Lib.data?.musicDirs || []).join(', ') || '/DATA/Media/Music';
-  return el('div', {},
-    pageHead({
-      kind: 'Bibliothèque',
-      title: 'Onze Heure',
-      item: { id: 'empty' },
-      meta: ['Aucun titre pour le moment'],
-    }),
+  return el('div', { class: 'page' },
+    el('header', { class: 'page-intro' },
+      el('span', { class: 'eyebrow', text: 'Bibliothèque' }),
+      el('h1', { text: 'Ma musique' }),
+    ),
     emptyState({
       iconName: 'music',
-      title: 'Dépose de la musique, elle apparaîtra ici',
-      text: `Le serveur lit les fichiers audio de <code>${dirs}</code>. Copie des MP3, FLAC, M4A ou OGG dans ce dossier : la bibliothèque se met à jour toute seule en quelques secondes.`,
+      title: 'Aucun titre pour le moment',
+      text: `Dépose des fichiers audio dans <code>${dirs}</code>. La bibliothèque se met à jour toute seule.`,
     }),
   );
 }
 
-/* ---------------------------------------------------------------- accueil -- */
+/* ----------------------------------------------------------------- accueil -- */
 
 export function homeView() {
   const tracks = Lib.allTracks();
   if (!tracks.length) return libraryEmpty();
 
-  const newest = Lib.newest(12);
-  const albums = Lib.data.albums.slice(0, 16);
-  const artists = Lib.data.artists.slice(0, 14);
-  const hours = new Date().getHours();
-  const greeting = hours >= 5 && hours < 12 ? 'Bonjour' : hours >= 12 && hours < 18 ? 'Bel après-midi' : 'Bonne soirée';
+  const albums = Lib.allAlbums();
+  const newest = [...albums].sort((a, b) => b.addedAt - a.addedAt).slice(0, 6);
+  const recent = store.state.recent.map((id) => Lib.track(id)).filter(Boolean).slice(0, 6);
+  const playlists = store.state.playlists.slice(0, 6);
+  const firstName = (session.user?.name || '').split(' ')[0];
 
-  const hero = el('section', { class: 'hero' },
-    el('div', { class: 'hero-copy' },
-      el('span', { class: 'eyebrow' }, el('span', { class: 'pulse' }), 'Il est onze heure quelque part'),
-      el('h1', {}, 'La musique, ', el('em', {}, 'à onze heure'), '.'),
-      el('p', { text: `${greeting} — ${plural(tracks.length, 'titre')} sur ton serveur, zéro pub, zéro compte. Juste tes fichiers et un lecteur qui tient la cadence.` }),
-      el('div', { class: 'hero-actions' },
-        el('button', { class: 'btn btn-primary', type: 'button', onclick: playMix },
-          icon('play'), el('span', { text: 'Lancer le mix de 11h' })),
-        el('a', { class: 'btn btn-ghost', href: '#/library' }, icon('library'), el('span', { text: 'Ma musique' })),
-      ),
+  return el('div', { class: 'page' },
+    el('header', { class: 'page-intro' },
+      el('span', { class: 'eyebrow', text: timeOfDayGreeting() }),
+      el('h1', { text: firstName || 'Bienvenue' }),
+      el('span', { class: 'section-sub', text: `${plural(tracks.length, 'titre')} · ${plural(albums.length, 'album')} dans ta bibliothèque` }),
     ),
-    clockFace(),
-  );
 
-  const newestRail = el('div', { class: 'rail' },
-    ...newest.map((track) => trackCard(track, newest)),
-  );
+    mixBanner(),
 
-  const albumRail = el('div', { class: 'rail' }, ...albums.map((album) => albumCard(album)));
-  const artistRail = el('div', { class: 'rail' }, ...artists.map((artist) => artistCard(artist)));
+    recent.length
+      ? sectionEntry('Reprendre l’écoute', {}, el('div', { class: 'rail' },
+        ...recent.map((track) => trackCard(track, recent))))
+      : null,
 
-  const topList = trackList(tracks.slice(0, 8), { label: 'Accueil', showHead: true });
+    sectionEntry('Ajoutés récemment', { href: '#/library', linkLabel: 'Tout voir' },
+      el('div', { class: 'grid' }, ...newest.map((album) => albumCard(album)))),
 
-  return el('div', {},
-    hero,
-    sectionEntry('Nouveautés', { sub: 'Les derniers fichiers ajoutés au serveur', href: '#/library' }, newestRail),
-    albums.length ? sectionEntry('Albums', { sub: plural(albums.length, 'album') }, albumRail) : null,
-    artists.length ? sectionEntry('Artistes', { sub: plural(artists.length, 'artiste') }, artistRail) : null,
-    sectionEntry('Tous les titres', { sub: plural(tracks.length, 'titre') }, topList),
-  );
-}
+    albums.length > 6
+      ? sectionEntry('Albums', { sub: plural(albums.length, 'album'), href: '#/library', linkLabel: 'Ma musique' },
+        el('div', { class: 'grid' }, ...albums.slice(0, 12).map((album) => albumCard(album))))
+      : null,
 
-/* -------------------------------------------------------------------- mix -- */
+    playlists.length
+      ? sectionEntry('Playlists', {}, el('div', { class: 'grid' },
+        ...playlists.map((playlist) => playlistCard(playlist))))
+      : null,
 
-export function mixView() {
-  const tracks = Lib.allTracks();
-  if (!tracks.length) return libraryEmpty();
-
-  return el('div', {},
-    pageHead({
-      kind: 'Mix',
-      title: 'Le mix de 11h',
-      item: { id: 'mix' },
-      desc: 'Un tirage aléatoire dans toute la bibliothèque. Ça change à chaque lancement, comme les aiguilles.',
-      meta: [plural(tracks.length, 'titre'), fmtLong(tracks.reduce((sum, t) => sum + t.duration, 0))],
-      gradient: 'linear-gradient(140deg, rgba(67, 230, 195, 0.34), rgba(177, 75, 255, 0.22) 55%, transparent 80%)',
-      actions: [
-        el('button', { class: 'btn btn-primary', type: 'button', onclick: playMix }, icon('clock'), el('span', { text: 'Relancer le mix' })),
-      ],
-    }),
-    trackList(tracks, { label: 'Le mix de 11h' }),
+    sectionEntry('Titres', { sub: plural(tracks.length, 'titre'), href: '#/library?tab=tracks', linkLabel: 'Ma musique' },
+      trackList(tracks.slice(0, 6), { label: 'Accueil' })),
   );
 }
 
-/* ------------------------------------------------------------- recherche --- */
+/* -------------------------------------------------------------- ma musique -- */
+
+const SORTS = {
+  albums: [
+    { value: 'recent', label: 'Ajout récent', compare: (a, b) => b.addedAt - a.addedAt },
+    { value: 'title', label: 'Titre', compare: (a, b) => a.title.localeCompare(b.title, 'fr') },
+    { value: 'artist', label: 'Artiste', compare: (a, b) => a.artist.localeCompare(b.artist, 'fr') },
+  ],
+  tracks: [
+    { value: 'recent', label: 'Ajout récent', compare: (a, b) => b.addedAt - a.addedAt },
+    { value: 'title', label: 'Titre', compare: (a, b) => a.title.localeCompare(b.title, 'fr') },
+    { value: 'artist', label: 'Artiste', compare: (a, b) => a.artist.localeCompare(b.artist, 'fr') },
+    { value: 'album', label: 'Album', compare: (a, b) => a.album.localeCompare(b.album, 'fr') },
+    { value: 'duration', label: 'Durée', compare: (a, b) => b.duration - a.duration },
+  ],
+  artists: [
+    { value: 'name', label: 'Nom', compare: (a, b) => a.name.localeCompare(b.name, 'fr') },
+    { value: 'albums', label: 'Nombre d’albums', compare: (a, b) => (b.albumIds?.length || 0) - (a.albumIds?.length || 0) },
+  ],
+};
+
+export function libraryView(params) {
+  const state = {
+    tab: ['albums', 'tracks', 'artists'].includes(params.get('tab')) ? params.get('tab') : 'albums',
+    sort: params.get('sort') || null,
+    q: params.get('q') || '',
+  };
+  if (!SORTS[state.tab].some((option) => option.value === state.sort)) {
+    state.sort = SORTS[state.tab][0].value;
+  }
+
+  const tabsHost = el('div');
+  const results = el('div', { class: 'section' });
+  const sortSelect = el('select', { class: 'select', 'aria-label': 'Trier' });
+  const searchInput = el('input', {
+    class: 'input',
+    type: 'search',
+    placeholder: 'Filtrer la bibliothèque',
+    value: state.q,
+    'aria-label': 'Filtrer',
+  });
+
+  const syncUrl = () => {
+    const query = new URLSearchParams({ tab: state.tab, sort: state.sort });
+    if (state.q) query.set('q', state.q);
+    history.replaceState(null, '', `#/library?${query.toString()}`);
+  };
+
+  const fillSort = () => {
+    const options = SORTS[state.tab];
+    if (!options.some((option) => option.value === state.sort)) state.sort = options[0].value;
+    sortSelect.replaceChildren(...options.map((option) => el('option', { value: option.value, text: option.label })));
+    sortSelect.value = state.sort;
+  };
+
+  const renderTabs = () => {
+    tabsHost.replaceChildren(tabs([
+      { id: 'albums', label: `Albums` },
+      { id: 'tracks', label: 'Titres' },
+      { id: 'artists', label: 'Artistes' },
+    ], state.tab, (id) => {
+      if (state.tab === id) return;
+      state.tab = id;
+      state.sort = SORTS[id][0].value;
+      fillSort();
+      renderTabs();
+      renderResults();
+      syncUrl();
+    }));
+  };
+
+  const match = (value) => String(value || '').toLowerCase().includes(state.q.toLowerCase());
+
+  const renderResults = () => {
+    const sorter = SORTS[state.tab].find((option) => option.value === state.sort) || SORTS[state.tab][0];
+
+    if (state.tab === 'albums') {
+      const albums = Lib.allAlbums()
+        .filter((album) => !state.q || match(album.title) || match(album.artist))
+        .sort(sorter.compare);
+      results.replaceChildren(albums.length
+        ? el('div', { class: 'grid' }, ...albums.map((album) => albumCard(album)))
+        : emptyState({ iconName: 'album', title: 'Aucun album', text: 'Aucun album ne correspond à ce filtre.' }));
+      return;
+    }
+
+    if (state.tab === 'tracks') {
+      const tracks = Lib.allTracks()
+        .filter((track) => !state.q || match(track.title) || match(track.artist) || match(track.album))
+        .sort(sorter.compare);
+      results.replaceChildren(tracks.length
+        ? trackList(tracks, { label: 'Ma musique' })
+        : emptyState({ iconName: 'music', title: 'Aucun titre', text: 'Aucun titre ne correspond à ce filtre.' }));
+      return;
+    }
+
+    const artists = Lib.allArtists()
+      .filter((artist) => !state.q || match(artist.name))
+      .sort(sorter.compare);
+    results.replaceChildren(artists.length
+      ? el('div', { class: 'grid' }, ...artists.map((artist) => artistCard(artist)))
+      : emptyState({ iconName: 'artist', title: 'Aucun artiste', text: 'Aucun artiste ne correspond à ce filtre.' }));
+  };
+
+  searchInput.addEventListener('input', debounce(() => {
+    state.q = searchInput.value.trim();
+    renderResults();
+    syncUrl();
+  }, 160));
+
+  sortSelect.addEventListener('change', () => {
+    state.sort = sortSelect.value;
+    renderResults();
+    syncUrl();
+  });
+
+  renderTabs();
+  fillSort();
+  renderResults();
+
+  const total = plural(Lib.allTracks().length, 'titre');
+  const albumCount = plural(Lib.allAlbums().length, 'album');
+
+  return el('div', { class: 'page' },
+    el('header', { class: 'page-intro' },
+      el('span', { class: 'eyebrow', text: 'Bibliothèque' }),
+      el('h1', { text: 'Ma musique' }),
+      el('span', { class: 'section-sub', text: `${total} · ${albumCount}` }),
+    ),
+    el('div', { class: 'section' },
+      tabsHost,
+      el('div', { class: 'toolbar' },
+        el('div', { class: 'toolbar-search' }, icon('search'), searchInput),
+        el('div', { class: 'toolbar-spacer' }),
+        icon('sort'),
+        sortSelect,
+      ),
+      results,
+    ),
+  );
+}
+
+/* --------------------------------------------------------------- recherche -- */
 
 export function searchView(params) {
-  const query = (params.get('q') || '').trim();
-  const genres = Lib.data?.genres || [];
-  const results = searchLibrary(query);
-  const container = el('div', {});
+  const initial = (params.get('q') || '').trim();
+  const results = el('div', { class: 'section' });
 
-  if (!query) {
-    container.append(el('div', { class: 'section-head' },
-      el('div', {}, el('h2', { text: 'Explorer' }), el('div', { class: 'sub', text: 'Tape un titre, un artiste ou pioche dans un genre' })),
-    ));
+  const input = el('input', {
+    class: 'input',
+    type: 'search',
+    placeholder: 'Rechercher un titre, un album, un artiste',
+    value: initial,
+    'aria-label': 'Rechercher',
+    autofocus: true,
+  });
 
-    if (store.state.searches.length) {
-      container.append(el('div', { class: 'chips' },
-        ...store.state.searches.map((term) => el('a', { class: 'chip', href: `#/search?q=${encodeURIComponent(term)}`, text: term })),
-      ));
+  const genreChips = () => {
+    const genres = Lib.data?.genres || [];
+    if (!genres.length) {
+      return el('p', { class: 'section-sub', text: 'Les genres apparaîtront ici dès que tes fichiers auront des tags.' });
     }
-
-    if (genres.length) {
-      container.append(el('div', { class: 'genre-grid' },
-        ...genres.slice(0, 12).map((genre) => el('a', {
-          class: 'genre-tile',
-          href: `#/genre/${encodeURIComponent(genre.name)}`,
-          style: { '--tile-bg': gradientFor(genre.name, 40) },
-        }, el('span', { text: genre.name }))),
-      ));
-    } else {
-      container.append(emptyState({
-        iconName: 'search',
-        title: 'Aucun genre détecté',
-        text: 'Les genres viennent des métadonnées de tes fichiers. Ajoute des tags (ID3) pour voir apparaître des tuiles ici.',
+    return el('div', { class: 'chips' },
+      ...genres.slice(0, 14).map((genre) => {
+        const chip = el('button', { class: 'chip', type: 'button', text: `${genre.name} · ${genre.count}` });
+        chip.addEventListener('click', () => {
+          input.value = genre.name;
+          update(genre.name);
+        });
+        return chip;
       }));
+  };
+
+  const renderResults = (query) => {
+    if (!query) {
+      results.replaceChildren(
+        el('div', { class: 'section' },
+          el('div', { class: 'section-head' }, el('h2', { class: 'section-title', text: 'Parcourir par genre' })),
+          genreChips(),
+        ),
+        store.state.searches.length
+          ? el('div', { class: 'section' },
+            el('div', { class: 'section-head' }, el('h2', { class: 'section-title', text: 'Recherches récentes' })),
+            el('div', { class: 'chips' }, ...store.state.searches.map((term) => {
+              const chip = el('button', { class: 'chip', type: 'button', text: term });
+              chip.addEventListener('click', () => { input.value = term; update(term); });
+              return chip;
+            })))
+          : null,
+      );
+      return;
     }
-    return container;
-  }
 
-  container.append(el('div', { class: 'section-head' },
-    el('div', {}, el('h2', { text: `Résultats pour « ${query} »` }),
-      el('div', { class: 'sub', text: `${results.tracks.length + results.albums.length + results.artists.length} résultat(s)` })),
-  ));
+    const found = searchLibrary(query);
+    const total = found.tracks.length + found.albums.length + found.artists.length;
+    if (!total) {
+      results.replaceChildren(emptyState({
+        iconName: 'search',
+        title: 'Aucun résultat',
+        text: `Rien ne correspond à « ${query} ». Essaie un autre mot-clé.`,
+      }));
+      return;
+    }
 
-  if (results.artists.length) {
-    container.append(sectionEntry('Artistes', {}, el('div', { class: 'grid' },
-      ...results.artists.map((artist) => artistCard(artist)))));
-  }
-  if (results.albums.length) {
-    container.append(sectionEntry('Albums', {}, el('div', { class: 'grid' },
-      ...results.albums.map((album) => albumCard(album)))));
-  }
-  if (results.tracks.length) {
-    container.append(sectionEntry('Titres', {}, trackList(results.tracks, { label: `Recherche : ${query}` })));
-  }
-  if (!results.tracks.length && !results.albums.length && !results.artists.length) {
-    container.append(emptyState({
-      iconName: 'search',
-      title: 'Rien trouvé',
-      text: `Aucun titre ne correspond à « ${query} ».`,
-    }));
-  }
-  return container;
+    const blocks = [];
+    if (found.artists.length) {
+      blocks.push(sectionEntry('Artistes', {}, el('div', { class: 'grid grid-sm' },
+        ...found.artists.map((artist) => artistCard(artist)))));
+    }
+    if (found.albums.length) {
+      blocks.push(sectionEntry('Albums', {}, el('div', { class: 'grid' },
+        ...found.albums.map((album) => albumCard(album)))));
+    }
+    if (found.tracks.length) {
+      blocks.push(sectionEntry('Titres', { sub: plural(found.tracks.length, 'titre') },
+        trackList(found.tracks.slice(0, 40), { label: `Recherche : ${query}` })));
+    }
+    results.replaceChildren(...blocks);
+  };
+
+  const update = (query) => {
+    history.replaceState(null, '', `#/search${query ? `?q=${encodeURIComponent(query)}` : ''}`);
+    if (query) store.addSearch(query);
+    renderResults(query);
+  };
+
+  input.addEventListener('input', debounce(() => update(input.value.trim()), 170));
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      update(input.value.trim());
+    }
+  });
+
+  renderResults(initial);
+
+  return el('div', { class: 'page' },
+    el('div', { class: 'section' },
+      el('div', { class: 'global-search', style: { flexBasis: '100%', maxWidth: '520px' } },
+        icon('search', 'gs-icon'),
+        input,
+      ),
+    ),
+    results,
+  );
 }
 
-/* ------------------------------------------------------------------ album -- */
+/* ------------------------------------------------------------------- album -- */
 
 export function albumView(id) {
   const album = Lib.album(id);
@@ -201,26 +381,22 @@ export function albumView(id) {
   const tracks = Lib.albumTracks(album);
   const total = tracks.reduce((sum, track) => sum + track.duration, 0);
 
-  return el('div', {},
+  return el('div', { class: 'page' },
     pageHead({
       kind: 'Album',
       title: album.title,
       item: album,
-      desc: null,
       meta: [
         el('a', { href: `#/artist/${album.artistId}`, text: album.artist }),
         album.year ? String(album.year) : null,
         plural(tracks.length, 'titre'),
         fmtLong(total),
       ],
-      gradient: gradientFor(album.id, 30),
       actions: [
         playButton(tracks, album.title),
-        ghostButton('Aléatoire', 'shuffle', () => {
-          player.setQueue(shuffled(tracks.map((t) => t.id)), 0, album.title);
-        }),
-        ghostButton('Ajouter à la file', 'queue', () => {
-          player.enqueue(tracks.map((t) => t.id));
+        secondaryButton('Aléatoire', 'shuffle', () => playAll(tracks, album.title, { shuffle: true })),
+        secondaryButton('Ajouter à la file', 'queue', () => {
+          player.enqueue(tracks.map((track) => track.id));
           toast(plural(tracks.length, 'titre ajouté', 'titres ajoutés'));
         }),
       ],
@@ -229,116 +405,106 @@ export function albumView(id) {
   );
 }
 
-/* ---------------------------------------------------------------- artiste -- */
+/* ----------------------------------------------------------------- artiste -- */
 
 export function artistView(id) {
   const artist = Lib.artist(id);
   if (!artist) return notFoundView('Artiste introuvable');
   const tracks = Lib.artistTracks(artist);
   const albums = (artist.albumIds || []).map((albumId) => Lib.album(albumId)).filter(Boolean);
-  const top = [...tracks].slice(0, 8);
 
-  return el('div', {},
+  return el('div', { class: 'page' },
     pageHead({
       kind: 'Artiste',
       title: artist.name,
       item: artist,
       round: true,
       meta: [plural(albums.length, 'album'), plural(tracks.length, 'titre')],
-      gradient: gradientFor(artist.id, 24),
       actions: [
         playButton(tracks, artist.name),
-        ghostButton('Aléatoire', 'shuffle', () => player.setQueue(shuffled(tracks.map((t) => t.id)), 0, artist.name)),
+        secondaryButton('Aléatoire', 'shuffle', () => playAll(tracks, artist.name, { shuffle: true })),
       ],
     }),
-    sectionEntry('Les plus écoutés', {}, trackList(top, { label: artist.name })),
-    albums.length ? sectionEntry('Albums', { sub: plural(albums.length, 'album') },
-      el('div', { class: 'grid' }, ...albums.map((album) => albumCard(album)))) : null,
+    tracks.length
+      ? sectionEntry('Titres', {}, trackList(tracks.slice(0, 8), { label: artist.name }))
+      : null,
+    albums.length
+      ? sectionEntry('Albums', { sub: plural(albums.length, 'album') },
+        el('div', { class: 'grid' }, ...albums.map((album) => albumCard(album))))
+      : null,
   );
 }
 
-/* ------------------------------------------------------------------ genre -- */
+/* ------------------------------------------------------------------- genre -- */
 
 export function genreView(name) {
-  const genre = (Lib.data?.genres || []).find((g) => g.name.toLowerCase() === String(name).toLowerCase())
-    || (Lib.data?.genres || []).find((g) => g.name.toLowerCase().includes(String(name).toLowerCase()));
+  const genres = Lib.data?.genres || [];
+  const genre = genres.find((entry) => entry.name.toLowerCase() === String(name).toLowerCase())
+    || genres.find((entry) => entry.name.toLowerCase().includes(String(name).toLowerCase()));
   if (!genre) return notFoundView('Genre introuvable');
 
   const tracks = genre.trackIds.map((id) => Lib.track(id)).filter(Boolean);
-  return el('div', {},
+  return el('div', { class: 'page' },
     pageHead({
       kind: 'Genre',
       title: genre.name,
-      item: { id: `genre-${genre.name}` },
+      coverNode: el('div', { class: 'page-cover cover-icon' }, icon('music')),
       meta: [plural(tracks.length, 'titre')],
-      gradient: gradientFor(genre.name, 40),
       actions: [playButton(tracks, genre.name)],
     }),
     trackList(tracks, { label: genre.name }),
   );
 }
 
-/* ------------------------------------------------------------ ma musique -- */
+/* --------------------------------------------------------------------- mix -- */
 
-export function libraryView() {
+export function mixView() {
   const tracks = Lib.allTracks();
   if (!tracks.length) return libraryEmpty();
 
-  const albums = Lib.data.albums;
-  const genres = Lib.data.genres || [];
-
-  return el('div', {},
+  return el('div', { class: 'page' },
     pageHead({
-      kind: 'Ma musique',
-      title: 'Tout ce que le serveur connaît',
-      item: { id: 'library' },
-      meta: [
-        plural(tracks.length, 'titre'),
-        plural(albums.length, 'album'),
-        fmtLong(tracks.reduce((sum, track) => sum + track.duration, 0)),
-      ],
-      actions: [
-        playButton(tracks, 'Ma musique'),
-        ghostButton('Aléatoire', 'shuffle', () => player.setQueue(shuffled(tracks.map((t) => t.id)), 0, 'Ma musique')),
-      ],
+      kind: 'Mix',
+      title: 'Le mix de 11h',
+      coverNode: el('div', { class: 'page-cover cover-icon' }, icon('clock')),
+      desc: 'Un tirage aléatoire dans toute la bibliothèque. Le contenu change à chaque lancement.',
+      meta: [plural(tracks.length, 'titre'), fmtLong(tracks.reduce((sum, track) => sum + track.duration, 0))],
+      actions: [secondaryButton('Relancer un tirage', 'refresh', playMix, 'btn-primary')],
     }),
-    genres.length ? el('div', { class: 'chips' },
-      ...genres.slice(0, 14).map((genre) => el('a', {
-        class: 'chip',
-        href: `#/genre/${encodeURIComponent(genre.name)}`,
-        text: `${genre.name} · ${genre.count}`,
-      }))) : null,
-    sectionEntry('Albums', { sub: plural(albums.length, 'album') },
-      el('div', { class: 'grid' }, ...albums.map((album) => albumCard(album)))),
-    sectionEntry('Titres', { sub: plural(tracks.length, 'titre') }, trackList(tracks, { label: 'Ma musique' })),
+    trackList(tracks, { label: 'Mix de 11h' }),
   );
 }
 
-/* ------------------------------------------------------------- titres aimés */
+/* ------------------------------------------------------------------ aimés -- */
 
 export function likedView() {
   const tracks = store.state.likes.map((id) => Lib.track(id)).filter(Boolean);
+
   if (!tracks.length) {
-    return el('div', {},
-      pageHead({ kind: 'Playlist', title: 'Titres aimés', item: { id: 'liked' }, meta: ['0 titre'] }),
+    return el('div', { class: 'page' },
+      pageHead({
+        kind: 'Collection',
+        title: 'Titres aimés',
+        coverNode: el('div', { class: 'page-cover cover-icon' }, icon('heart')),
+        meta: ['0 titre'],
+      }),
       emptyState({
         iconName: 'heart',
         title: 'Aucun titre aimé',
-        text: 'Clique sur le cœur à côté d’un titre : il atterrit ici, et le compteur suit ton humeur.',
+        text: 'Clique sur le cœur d’un titre pour le retrouver ici.',
       }),
     );
   }
 
-  return el('div', {},
+  return el('div', { class: 'page' },
     pageHead({
-      kind: 'Playlist',
+      kind: 'Collection',
       title: 'Titres aimés',
-      item: { id: 'liked' },
-      meta: [plural(tracks.length, 'titre'), fmtLong(tracks.reduce((sum, t) => sum + t.duration, 0))],
-      gradient: 'linear-gradient(140deg, rgba(255, 77, 141, 0.4), rgba(177, 75, 255, 0.2) 60%, transparent)',
+      coverNode: el('div', { class: 'page-cover cover-icon' }, icon('heart')),
+      meta: [plural(tracks.length, 'titre'), fmtLong(tracks.reduce((sum, track) => sum + track.duration, 0))],
       actions: [
         playButton(tracks, 'Titres aimés'),
-        ghostButton('Aléatoire', 'shuffle', () => player.setQueue(shuffled(tracks.map((t) => t.id)), 0, 'Titres aimés')),
+        secondaryButton('Aléatoire', 'shuffle', () => playAll(tracks, 'Titres aimés', { shuffle: true })),
       ],
     }),
     trackList(tracks, { label: 'Titres aimés' }),
@@ -353,54 +519,612 @@ export function playlistView(id) {
   const tracks = playlist.trackIds.map((trackId) => Lib.track(trackId)).filter(Boolean);
   const total = tracks.reduce((sum, track) => sum + track.duration, 0);
 
-  const listWrap = el('div', {});
-  if (!tracks.length) {
-    listWrap.append(emptyState({
-      iconName: 'plus',
-      title: 'Cette playlist est vide',
-      text: 'Ouvre le menu « … » d’un titre puis <em>Ajouter à une playlist</em> pour la remplir.',
-    }));
-  } else {
-    listWrap.append(trackList(tracks, { label: playlist.name }));
-  }
+  const openRename = async () => {
+    const name = await promptModal({
+      title: 'Renommer la playlist',
+      label: 'Nom',
+      value: playlist.name,
+      confirmLabel: 'Enregistrer',
+    });
+    if (!name) return;
+    store.renamePlaylist(playlist.id, name);
+    toast('Playlist renommée');
+    refresh();
+  };
 
-  return el('div', {},
+  const openDelete = async () => {
+    const confirmed = await confirmModal({
+      title: `Supprimer « ${playlist.name} » ?`,
+      description: 'La playlist sera retirée de ce navigateur. Les fichiers musicaux ne sont pas touchés.',
+      confirmLabel: 'Supprimer',
+      danger: true,
+    });
+    if (!confirmed) return;
+    store.deletePlaylist(playlist.id);
+    location.hash = '#/library';
+    toast('Playlist supprimée');
+  };
+
+  return el('div', { class: 'page' },
     pageHead({
       kind: 'Playlist',
       title: playlist.name,
-      item: { id: playlist.id, title: playlist.name },
+      coverNode: mosaicCover(playlist),
       meta: [plural(tracks.length, 'titre'), total ? fmtLong(total) : null],
-      gradient: gradientFor(playlist.id, 34),
       actions: [
         playButton(tracks, playlist.name),
-        ghostButton('Renommer', 'pencil', () => {
-          const name = window.prompt('Nouveau nom de la playlist', playlist.name);
-          if (!name) return;
-          store.renamePlaylist(playlist.id, name);
-          window.dispatchEvent(new Event('oh:refresh'));
-        }),
-        ghostButton('Supprimer', 'trash', () => {
-          if (!window.confirm(`Supprimer « ${playlist.name} » ?`)) return;
-          store.deletePlaylist(playlist.id);
-          location.hash = '#/library';
-          toast('Playlist supprimée', 'trash');
-        }),
+        secondaryButton('Renommer', 'pencil', openRename),
+        secondaryButton('Supprimer', 'trash', openDelete, 'btn-ghost'),
       ],
     }),
-    listWrap,
+    tracks.length
+      ? trackList(tracks, { label: playlist.name, menuOptions: { removeFromPlaylist: playlist.id } })
+      : emptyState({
+        iconName: 'plus',
+        title: 'Cette playlist est vide',
+        text: 'Ouvre le menu « … » d’un titre puis <em>Ajouter à une playlist</em> pour la remplir.',
+      }),
   );
 }
 
-/* ----------------------------------------------------------------- 404 ---- */
+/* --------------------------------------------------------------- réglages -- */
+
+export function settingsView(params) {
+  const user = session.user;
+  const requested = params.get('tab') || 'profile';
+  const available = ['profile', 'security', ...(user.role === 'admin' ? ['accounts'] : [])];
+  const active = available.includes(requested) ? requested : 'profile';
+
+  const items = [
+    { id: 'profile', label: 'Profil' },
+    { id: 'security', label: 'Sécurité' },
+    ...(user.role === 'admin' ? [{ id: 'accounts', label: 'Comptes' }] : []),
+  ];
+
+  const body = active === 'security'
+    ? securityPanel(user)
+    : active === 'accounts' && user.role === 'admin'
+      ? accountsPanel(user)
+      : profilePanel(user);
+
+  return el('div', { class: 'page' },
+    el('header', { class: 'page-intro' },
+      el('span', { class: 'eyebrow', text: 'Paramètres' }),
+      el('h1', { text: 'Compte' }),
+    ),
+    el('div', { class: 'settings' },
+      el('div', { class: 'settings-tabs', role: 'tablist' },
+        ...items.map((item) => el('button', {
+          class: `settings-tab${item.id === active ? ' active' : ''}`,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(item.id === active),
+          text: item.label,
+          onclick: () => { location.hash = `#/settings?tab=${item.id}`; },
+        })),
+      ),
+      body,
+    ),
+  );
+}
+
+function panel(title, description, content, action) {
+  return el('section', { class: 'panel' },
+    el('div', { class: 'panel-head' },
+      el('div', {}, el('h2', { text: title }), description ? el('p', { text: description }) : null),
+      action || null,
+    ),
+    el('div', { class: 'panel-body' }, content),
+  );
+}
+
+function profilePanel(user) {
+  const nameInput = el('input', { class: 'input', value: user.name, maxlength: '60', 'aria-label': 'Nom affiché' });
+
+  const form = el('form', {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const value = nameInput.value.trim();
+      if (!value) {
+        toast('Le nom ne peut pas être vide', 'error');
+        return;
+      }
+      try {
+        await authApi.updateName(value);
+        window.dispatchEvent(new Event('oh:account'));
+        toast('Nom mis à jour');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    },
+  },
+  el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: 'Nom affiché' }),
+    nameInput,
+  ),
+  el('button', { class: 'btn btn-primary', type: 'submit', text: 'Enregistrer' }),
+  );
+
+  const info = el('div', { class: 'info-grid' },
+    el('div', { class: 'info-item' },
+      el('div', { class: 'info-label', text: 'Identifiant' }),
+      el('div', { class: 'info-value', text: user.username }),
+    ),
+    el('div', { class: 'info-item' },
+      el('div', { class: 'info-label', text: 'Rôle' }),
+      el('div', { class: 'info-value' }, el('span', {
+        class: `badge ${user.role === 'admin' ? 'badge-accent' : ''}`,
+        text: user.role === 'admin' ? 'Administrateur' : 'Utilisateur',
+      })),
+    ),
+    el('div', { class: 'info-item' },
+      el('div', { class: 'info-label', text: 'Compte créé le' }),
+      el('div', { class: 'info-value', text: formatDate(user.createdAt) }),
+    ),
+    el('div', { class: 'info-item' },
+      el('div', { class: 'info-label', text: 'Dernière connexion' }),
+      el('div', { class: 'info-value', text: formatDateTime(user.lastLoginAt) }),
+    ),
+  );
+
+  return el('div', { class: 'section' },
+    panel('Profil', 'Ton nom s’affiche dans l’application et dans la barre latérale.', form),
+    panel('Informations du compte', null, info),
+  );
+}
+
+function securityPanel(user) {
+  /* --- mot de passe --- */
+  const current = el('input', { class: 'input', type: 'password', autocomplete: 'current-password', 'aria-label': 'Mot de passe actuel' });
+  const next = el('input', { class: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'Nouveau mot de passe' });
+  const confirm = el('input', { class: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'Confirmation' });
+  const error = el('p', { class: 'form-error', hidden: true });
+
+  const passwordForm = el('form', {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.hidden = true;
+      if (next.value.length < 8) {
+        error.textContent = 'Le nouveau mot de passe doit contenir au moins 8 caractères.';
+        error.hidden = false;
+        return;
+      }
+      if (next.value !== confirm.value) {
+        error.textContent = 'Les deux mots de passe ne correspondent pas.';
+        error.hidden = false;
+        return;
+      }
+      try {
+        await authApi.changePassword(current.value, next.value);
+        current.value = '';
+        next.value = '';
+        confirm.value = '';
+        toast('Mot de passe mis à jour');
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      }
+    },
+  },
+  el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: 'Mot de passe actuel' }), current),
+  el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: 'Nouveau mot de passe' }), next,
+    el('span', { class: 'field-hint', text: '8 caractères minimum.' })),
+  el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: 'Confirmer le nouveau mot de passe' }), confirm),
+  error,
+  el('button', { class: 'btn btn-primary', type: 'submit', text: 'Modifier le mot de passe' }),
+  );
+
+  /* --- 2FA --- */
+  const totpAction = el('button', {
+    class: `btn ${user.totpEnabled ? 'btn-secondary' : 'btn-primary'}`,
+    type: 'button',
+    text: user.totpEnabled ? 'Désactiver' : 'Configurer',
+    onclick: user.totpEnabled ? disableTotp : enableTotp,
+  });
+
+  const totpPanel = panel(
+    'Double authentification',
+    user.totpEnabled
+      ? 'Un code à 6 chiffres est demandé à chaque connexion, en plus du mot de passe.'
+      : 'Ajoute une seconde vérification avec une application d’authentification (TOTP).',
+    el('div', { class: 'info-grid' },
+      el('div', { class: 'info-item' },
+        el('div', { class: 'info-label', text: 'Statut' }),
+        el('div', { class: 'info-value' },
+          el('span', { class: `badge ${user.totpEnabled ? 'badge-ok' : ''}`, text: user.totpEnabled ? 'Activée' : 'Désactivée' })),
+      ),
+    ),
+    totpAction,
+  );
+
+  async function enableTotp() {
+    const password = await promptModal({
+      title: 'Activer la double authentification',
+      description: 'Confirme ton mot de passe pour continuer.',
+      label: 'Mot de passe',
+      type: 'password',
+      confirmLabel: 'Continuer',
+    });
+    if (!password) return;
+
+    let data;
+    try {
+      data = await authApi.startTotp(password);
+    } catch (err) {
+      toast(err.message, 'error');
+      return;
+    }
+
+    const code = el('input', { class: 'input code-input', inputmode: 'numeric', maxlength: '7', placeholder: '000 000', 'aria-label': 'Code' });
+    const modalError = el('p', { class: 'form-error', hidden: true });
+
+    const content = el('div', {},
+      el('div', { class: 'twofa-box' },
+        data.qr ? el('div', { class: 'qr-box' }, el('img', { src: data.qr, alt: 'QR code de configuration' })) : null,
+        el('div', { class: 'steps' },
+          el('p', { text: 'Scanne ce QR code avec ton application d’authentification.' }),
+          el('p', { text: 'Ou saisis cette clé manuellement :' }),
+          el('code', { class: 'secret', text: data.secret }),
+          el('label', { class: 'field', style: { marginTop: '12px' } },
+            el('span', { class: 'field-label', text: 'Code à 6 chiffres' }), code),
+        ),
+      ),
+      modalError,
+    );
+
+    openModal({
+      title: 'Scanner le QR code',
+      wide: true,
+      content,
+      actions: [
+        { label: 'Annuler', onClick: (close) => close() },
+        {
+          label: 'Activer',
+          variant: 'btn-primary',
+          onClick: async (close) => {
+            try {
+              await authApi.enableTotp(code.value);
+              toast('Double authentification activée');
+              close();
+              refresh();
+            } catch (err) {
+              modalError.textContent = err.message;
+              modalError.hidden = false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  async function disableTotp() {
+    const password = await promptModal({
+      title: 'Désactiver la double authentification',
+      description: 'Confirme ton mot de passe pour retirer la vérification en deux étapes.',
+      label: 'Mot de passe',
+      type: 'password',
+      confirmLabel: 'Désactiver',
+    });
+    if (!password) return;
+    try {
+      await authApi.disableTotp(password);
+      toast('Double authentification désactivée');
+      refresh();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  return el('div', { class: 'section' },
+    panel('Mot de passe', 'Modifie le mot de passe de ton compte. Les autres sessions sont fermées.', passwordForm),
+    totpPanel,
+  );
+}
+
+/* ------------------------------------------------------------- les comptes -- */
+
+function statusBadge(user) {
+  if (user.status === 'banned') return el('span', { class: 'badge badge-danger', text: 'Désactivé' });
+  if (user.status === 'suspended') {
+    return el('span', {
+      class: 'badge badge-warn',
+      text: user.suspendedUntil ? `Suspendu · ${formatDate(user.suspendedUntil)}` : 'Suspendu',
+    });
+  }
+  return el('span', { class: 'badge badge-ok', text: 'Actif' });
+}
+
+function accountsPanel(viewer) {
+  const host = el('div', {}, skeletonList(3));
+
+  const load = async () => {
+    try {
+      const { users } = await adminApi.list();
+      host.replaceChildren(usersTable(users, viewer, load));
+    } catch (error) {
+      host.replaceChildren(el('p', { class: 'form-error', text: error.message }));
+    }
+  };
+
+  load();
+
+  return el('div', { class: 'section' },
+    el('section', { class: 'panel panel-wide' },
+      el('div', { class: 'panel-head' },
+        el('div', {},
+          el('h2', { text: 'Comptes' }),
+          el('p', { text: 'Crée des accès, suspends-les temporairement ou définitivement. Seul toi peux gérer les comptes.' }),
+        ),
+        el('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => createUserDialog(load) },
+          icon('plus'), el('span', { text: 'Nouveau compte' })),
+      ),
+      el('div', { class: 'panel-body' }, host),
+    ),
+  );
+}
+
+function usersTable(users, viewer, reload) {
+  const table = el('table', { class: 'users-table' },
+    el('thead', {}, el('tr', {},
+      el('th', { text: 'Compte' }),
+      el('th', { class: 'col-hide-sm', text: 'Rôle' }),
+      el('th', { text: 'Statut' }),
+      el('th', { class: 'col-hide-sm', text: 'Dernière connexion' }),
+      el('th', { text: '' }),
+    )),
+  );
+
+  const body = el('tbody');
+  for (const user of users) {
+    const isSelf = user.id === viewer.id;
+    const menuButton = el('button', {
+      class: 'icon-btn icon-btn-sm',
+      type: 'button',
+      'aria-label': `Gérer ${user.name}`,
+    }, icon('dots'));
+    menuButton.addEventListener('click', () => userMenu(menuButton, user, isSelf, reload));
+
+    body.append(el('tr', {},
+      el('td', {},
+        el('div', { class: 'user-cell' },
+          el('span', { class: 'avatar', text: (user.name || user.username).slice(0, 2).toUpperCase() }),
+          el('div', {},
+            el('div', { class: 'user-name', text: user.name }),
+            el('div', { class: 'user-login', text: `@${user.username}` }),
+          ),
+        ),
+      ),
+      el('td', { class: 'col-hide-sm' },
+        el('span', { class: `badge ${user.role === 'admin' ? 'badge-accent' : ''}`, text: user.role === 'admin' ? 'Admin' : 'Utilisateur' })),
+      el('td', {}, statusBadge(user)),
+      el('td', { class: 'col-hide-sm', text: user.lastLoginAt ? formatDateTime(user.lastLoginAt) : 'Jamais' }),
+      el('td', {}, el('div', { class: 'table-actions' }, menuButton)),
+    ));
+  }
+
+  table.append(body);
+  return table;
+}
+
+function userMenu(anchor, user, isSelf, reload) {
+  const items = [
+    {
+      label: 'Réinitialiser le mot de passe',
+      icon: 'key',
+      onClick: () => resetPasswordDialog(user, reload),
+    },
+  ];
+
+  if (!isSelf) {
+    items.push('-');
+    if (user.status === 'active') {
+      items.push(
+        { label: 'Suspendre temporairement', icon: 'lock', onClick: () => suspendDialog(user, reload) },
+        {
+          label: 'Suspendre définitivement',
+          icon: 'shield',
+          danger: true,
+          onClick: async () => {
+            const confirmed = await confirmModal({
+              title: `Désactiver « ${user.name} » ?`,
+              description: 'Le compte ne pourra plus se connecter. Tu pourras le réactiver plus tard.',
+              confirmLabel: 'Désactiver',
+              danger: true,
+            });
+            if (!confirmed) return;
+            try {
+              await adminApi.update(user.id, { status: 'banned' });
+              toast('Compte désactivé');
+              reload();
+            } catch (error) {
+              toast(error.message, 'error');
+            }
+          },
+        },
+      );
+    } else {
+      items.push({
+        label: 'Réactiver le compte',
+        icon: 'check',
+        onClick: async () => {
+          try {
+            await adminApi.update(user.id, { status: 'active' });
+            toast('Compte réactivé');
+            reload();
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+        },
+      });
+    }
+    items.push('-');
+    items.push({
+      label: 'Supprimer le compte',
+      icon: 'trash',
+      danger: true,
+      onClick: async () => {
+        const confirmed = await confirmModal({
+          title: `Supprimer « ${user.name} » ?`,
+          description: 'Cette action est définitive : le compte et ses sessions seront supprimés.',
+          confirmLabel: 'Supprimer',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await adminApi.remove(user.id);
+          toast('Compte supprimé');
+          reload();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      },
+    });
+  }
+
+  if (isSelf) {
+    items.push('-');
+    items.push({ label: 'Ton propre compte', onClick: () => {} });
+  }
+
+  openMenu(anchor, items);
+}
+
+function suspendDialog(user, reload) {
+  const select = el('select', { class: 'select', style: { width: '100%', height: '36px' } },
+    el('option', { value: String(60 * 60 * 1000), text: '1 heure' }),
+    el('option', { value: String(24 * 60 * 60 * 1000), text: '24 heures' }),
+    el('option', { value: String(7 * 24 * 60 * 60 * 1000), text: '7 jours' }),
+    el('option', { value: String(30 * 24 * 60 * 60 * 1000), text: '30 jours' }),
+    el('option', { value: 'forever', text: 'Jusqu’à réactivation manuelle' }),
+  );
+
+  openModal({
+    title: `Suspendre « ${user.name} »`,
+    description: 'Le compte sera bloqué immédiatement et ses sessions fermées.',
+    content: el('label', { class: 'field' },
+      el('span', { class: 'field-label', text: 'Durée de la suspension' }),
+      select,
+    ),
+    actions: [
+      { label: 'Annuler', onClick: (close) => close() },
+      {
+        label: 'Suspendre',
+        variant: 'btn-danger',
+        onClick: async (close) => {
+          const value = select.value;
+          const suspendedUntil = value === 'forever' ? null : Date.now() + Number(value);
+          try {
+            await adminApi.update(user.id, { status: 'suspended', suspendedUntil });
+            toast('Compte suspendu');
+            close();
+            reload();
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+        },
+      },
+    ],
+  });
+}
+
+function resetPasswordDialog(user, reload) {
+  const input = el('input', { class: 'input', type: 'text', autocomplete: 'off', placeholder: 'Nouveau mot de passe' });
+  const error = el('p', { class: 'form-error', hidden: true });
+
+  openModal({
+    title: `Mot de passe de « ${user.name} »`,
+    description: 'Communique le nouveau mot de passe à la personne concernée. Toutes ses sessions seront fermées.',
+    content: el('div', {},
+      el('label', { class: 'field' },
+        el('span', { class: 'field-label', text: 'Nouveau mot de passe' }),
+        input,
+        el('span', { class: 'field-hint', text: '8 caractères minimum.' }),
+      ),
+      error,
+    ),
+    actions: [
+      { label: 'Annuler', onClick: (close) => close() },
+      {
+        label: 'Enregistrer',
+        variant: 'btn-primary',
+        onClick: async (close) => {
+          try {
+            await adminApi.setPassword(user.id, input.value);
+            toast('Mot de passe réinitialisé');
+            close();
+            reload();
+          } catch (err) {
+            error.textContent = err.message;
+            error.hidden = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
+function createUserDialog(reload) {
+  const name = el('input', { class: 'input', placeholder: 'Nom affiché', maxlength: '60' });
+  const username = el('input', { class: 'input', placeholder: 'identifiant', autocapitalize: 'none', spellcheck: 'false' });
+  const password = el('input', { class: 'input', type: 'text', placeholder: 'mot de passe' });
+  const role = el('select', { class: 'select', style: { width: '100%', height: '36px' } },
+    el('option', { value: 'user', text: 'Utilisateur' }),
+    el('option', { value: 'admin', text: 'Administrateur' }),
+  );
+  const error = el('p', { class: 'form-error', hidden: true });
+
+  openModal({
+    title: 'Nouveau compte',
+    description: 'Le compte pourra se connecter immédiatement avec ces identifiants.',
+    content: el('div', {},
+      el('label', { class: 'field' }, el('span', { class: 'field-label', text: 'Nom affiché' }), name),
+      el('label', { class: 'field' },
+        el('span', { class: 'field-label', text: 'Identifiant' }), username,
+        el('span', { class: 'field-hint', text: '3 à 32 caractères : lettres, chiffres, point, tiret, souligné.' })),
+      el('label', { class: 'field' },
+        el('span', { class: 'field-label', text: 'Mot de passe' }), password,
+        el('span', { class: 'field-hint', text: '8 caractères minimum.' })),
+      el('label', { class: 'field' }, el('span', { class: 'field-label', text: 'Rôle' }), role),
+      error,
+    ),
+    actions: [
+      { label: 'Annuler', onClick: (close) => close() },
+      {
+        label: 'Créer le compte',
+        variant: 'btn-primary',
+        onClick: async (close) => {
+          try {
+            await adminApi.create({
+              name: name.value.trim(),
+              username: username.value.trim(),
+              password: password.value,
+              role: role.value,
+            });
+            toast('Compte créé');
+            close();
+            reload();
+          } catch (err) {
+            error.textContent = err.message;
+            error.hidden = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
+/* -------------------------------------------------------------------- 404 -- */
 
 export function notFoundView(message = 'Page introuvable') {
-  return el('div', {},
+  return el('div', { class: 'page' },
     emptyState({
       iconName: 'search',
       title: message,
-      text: 'Cette page n’existe pas (ou plus). Retourne à l’accueil, il y a de la musique qui attend.',
+      text: 'Cette page n’existe pas ou plus.',
       action: el('a', { class: 'btn btn-primary', href: '#/' }, el('span', { text: 'Retour à l’accueil' })),
     }),
   );
 }
-
