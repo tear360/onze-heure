@@ -39,8 +39,7 @@ export const Lib = {
 
   /* Couverture : pochettes extraites des fichiers, sinon dégradé calculé côté client. */
   coverUrl(item) {
-    if (!item) return null;
-    if (item.hasCover === false) return null;
+    if (!item || item.hasCover !== true) return null;
     const id = item.coverTrackId || item.id;
     return id ? `/cover/${id}.jpg` : null;
   },
