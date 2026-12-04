@@ -1,0 +1,12 @@
+[Unit]
+Description=Cloudflare Tunnel - music.chorizo.dpdns.org
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel run --token-file %h/.config/cloudflared/musique.token
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

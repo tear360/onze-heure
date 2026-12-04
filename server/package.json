@@ -1,0 +1,14 @@
+{
+  "name": "onze-heure-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Onze Heure — serveur de musique (scan de bibliothèque + streaming HTTP Range)",
+  "scripts": {
+    "start": "node src/index.js",
+    "scan": "node src/scan-cli.js"
+  },
+  "engines": {
+    "node": ">=18.17"
+  }
+}

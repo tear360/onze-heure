@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+android/keystore/
+android/app/res/mipmap-*/
+server/data/
+*.log
+.DS_Store
+.freebuff/
