@@ -2,149 +2,183 @@
 
 > Le diseur de sons. Il est toujours onze heure quelque part.
 
-Un clone de Deezer auto-hébergé : navigateur + application Android, bibliothèque
-locale, zéro compte, zéro publicité. Le nom est le jeu de mot : **onze heure**
-(11:00) sonne comme *deezer*, et la numérotation des titres reprend l'horloge
-(`11:01`, `11:02`, …).
+Onze Heure est une application d'écoute musicale **privée et auto-hébergée** :
+ta musique, sur ton serveur, sans publicité, sans traçage et sans compte chez un
+géant du streaming. Elle s'utilise depuis un navigateur ou depuis l'application
+Android, avec la même bibliothèque et le même compte.
 
-- **Web** : https://music.chorizo.dpdns.org (tunnel Cloudflare → serveur local)
-- **Réseau local** : http://192.168.1.193:3300 (et :6767, même application)
-- **Android** : APK signé, mise à jour automatique depuis les releases GitHub
-- **Serveur** : Debian, `/home/tear/onze-heure`, service systemd utilisateur
+Le nom est un jeu de mot : **onze heure** (11:00) sonne comme *deezer*, et les
+titres sont numérotés comme une horloge (`11:01`, `11:02`, …).
 
-## Architecture
+## Accéder au service
 
-```
-web/                 application web (HTML/CSS/JS natif, aucune compilation)
-  index.html          coquille + sprite d'icônes
-  css/app.css         thème sombre, grille de pochettes, lecteur
-  js/main.js          routeur, barre latérale, câblage du lecteur
-  js/views.js         accueil, recherche, album, artiste, genre, playlists
-  js/ui.js            cartes, lignes de titres, menus, toasts
-  js/player.js        file d'attente, aléatoire, répétition, MediaSession
-  js/store.js         likes, playlists, volume (localStorage)
-  js/api.js           chargement de la bibliothèque
-server/              serveur HTTP Node 20, zéro dépendance
-  src/scan.js         scan ffprobe → catalogue JSON + extraction des pochettes
-  src/index.js        API, streaming HTTP Range, fichiers statiques, veille dossier
-  scripts/make-demo-tracks.sh  5 titres de démo synthétisés par ffmpeg
-android/             application Android (WebView + auto-update)
-  app/                manifeste, Java, ressources
-  icons/make-icons.js génère les icônes PNG (cadran à 11:00)
-  build.sh            aapt2 → javac → d8 → zipalign → apksigner (sans Gradle)
-deploy/              services systemd + script Cloudflare
-```
+| Où | Adresse |
+| --- | --- |
+| Navigateur (ordinateur, téléphone, tablette) | https://music.chorizo.dpdns.org |
+| Application Android | [dernière version](https://github.com/tear360/onze-heure/releases/latest) |
 
-## Musique
+**Un compte est obligatoire.** Les inscriptions libres n'existent pas : c'est
+l'administrateur du serveur qui crée les comptes.
 
-Le serveur scanne deux dossiers :
+## Obtenir un compte
 
-- `/DATA/Media/Music` (bibliothèque principale)
-- `/home/tear/onze-heure/music` (démo + dépôt rapide)
+Demande un compte à l'administrateur en lui indiquant :
 
-Formats : MP3, FLAC, M4A/AAC, OGG/OPUS, WAV, WavPack, WMA, AIFF, APE.
-Les métadonnées (titre, artiste, album, année, genre, numéro de piste) viennent
-des tags ; la pochette est extraite du fichier avec ffmpeg. Un scan est déclenché
-au démarrage, toutes les 5 minutes et à chaque modification du dossier.
+- le nom que tu veux voir affiché ;
+- l'identifiant de connexion souhaité (3 à 32 caractères : lettres, chiffres,
+  point, tiret, souligné) ;
+- un mot de passe de 8 caractères minimum (ou demande-lui d'en générer un).
 
-```bash
-# ajouter de la musique puis forcer un scan
-cp /chemin/album/*.mp3 ~/onze-heure/music/
-curl -X POST http://127.0.0.1:3300/api/rescan
-```
+L'administrateur peut à tout moment suspendre un compte (temporairement ou
+définitivement), le réactiver, réinitialiser son mot de passe ou le supprimer.
 
-## Serveur
+## Première connexion
 
-```bash
-systemctl --user status onze-heure
-systemctl --user restart onze-heure
-journalctl --user -u onze-heure -f
-```
+1. Ouvre https://music.chorizo.dpdns.org : tu es redirigé vers la page de
+   connexion.
+2. Saisis ton identifiant et ton mot de passe.
+3. Si la double authentification est active sur ton compte, un second écran
+   demande le code à 6 chiffres de ton application d'authentification.
+4. Une fois connecté, ouvre **Paramètres → Sécurité** pour choisir ton propre
+   mot de passe et, si tu le souhaites, activer la double authentification.
 
-| Méthode | Route | Rôle |
-| --- | --- | --- |
-| GET | `/api/library` | catalogue complet (titres, albums, artistes, genres) |
-| GET | `/api/track?id=…` | un titre |
-| GET | `/health` | état + nombre de titres |
-| POST | `/api/rescan` | relance un scan |
-| GET | `/stream/<id>` | audio, supporte `Range` (seek) |
-| GET | `/cover/<id>.jpg` | pochette extraite |
+La session reste ouverte sur ton appareil. Pour te déconnecter, clique sur ton
+nom en haut à droite puis **Se déconnecter**.
 
-Le serveur écoute sur **6767** (cible du tunnel Cloudflare) et **3300** (secours
-sur le réseau local), en IPv4 et IPv6 — cloudflared résout `localhost` en `::1`.
+## Se repérer
 
-Variables d'environnement : `PORTS` (`6767,3300`), `MUSIC_DIRS` (séparés par `:`),
-`SCAN_INTERVAL_MS`, `WEB_DIR`, `DATA_DIR`.
+La barre latérale reste visible en permanence :
 
-## Tunnel Cloudflare
+- **Accueil** — ta page du jour : reprise d'écoute, derniers ajouts, albums,
+  playlists et titres.
+- **Recherche** — résultats instantanés par titre, album et artiste.
+- **Mix de 11h** — un tirage aléatoire dans toute la bibliothèque, différent à
+  chaque lancement.
+- **Titres aimés** — tout ce que tu as marqué d'un cœur.
+- **Ma musique** — la bibliothèque complète, en albums, titres ou artistes.
+- **Playlists** — tes listes personnelles, avec le bouton **+** pour en créer
+  une.
 
-Le tunnel tourne en service **utilisateur** (aucun droit root nécessaire) :
+## Ma musique
 
-```bash
-sudo cloudflared service install <token>     # variante root, non utilisée ici
-systemctl --user status cloudflared-musique  # variante en place
-```
+Trois vues : **Albums**, **Titres** et **Artistes**. Un champ de filtre cherche
+dans la vue courante sans recharger la page, et le menu de tri classe par ajout
+récent, titre, artiste, album ou durée. Chaque titre et chaque album dispose
+d'un menu **…** pour lancer la lecture, ajouter à la file, aimer, ajouter à une
+playlist ou copier un lien.
 
-Le tunnel `cf98c637-3879-41b9-a889-f1ff516e841d` est configuré côté Cloudflare
-avec la route `music.chorizo.dpdns.org → http://localhost:6767` ; le serveur
-doit donc écouter sur 6767 (c'est le cas). Vérification :
+## Recherche
 
-```bash
-curl -s https://music.chorizo.dpdns.org/health
-```
+La barre de recherche (en haut de l'écran, ou touche `/`) filtre la
+bibliothèque à la frappe et regroupe les résultats en artistes, albums et
+titres. Quand le champ est vide, la page propose les genres présents dans ta
+bibliothèque et tes recherches récentes.
 
-Si un jour le DNS ou la route disparaît, il faut un jeton d'API Cloudflare
-(droits `Zone:DNS:Edit` + `Account:Cloudflare Tunnel:Edit`) :
+## Playlists
 
-```bash
-CF_API_TOKEN=xxxxx node deploy/setup-cloudflare.mjs
-```
+- **Créer** : bouton **+** à côté de « Playlists » dans la barre latérale.
+- **Remplir** : menu **…** d'un titre → *Ajouter à une playlist*.
+- **Renommer / supprimer** : sur la page de la playlist.
+- Chaque playlist affiche une mosaïque des pochettes de ses quatre premiers
+  titres.
 
-Le script crée le CNAME `music` vers `<tunnel-id>.cfargotunnel.com` et republie
-la route d'ingress. À la main : Zero Trust → Networks → Tunnels → tunnel
-`cf98c637-…` → *Public hostname* → `music.chorizo.dpdns.org`, service
-`http://localhost:6767` (le DNS se crée tout seul).
+Les playlists et les titres aimés sont enregistrés **dans le navigateur de
+l'appareil utilisé**, pour ton compte : ils ne se synchronisent pas d'un
+appareil à l'autre. Sur un autre appareil, tu retrouves la bibliothèque et ton
+compte, mais pas tes playlists locales.
+
+## Le lecteur
+
+Fixé en bas de l'écran, il reste accessible sur toutes les pages :
+
+- pochette, titre et artiste du morceau en cours ;
+- cœur pour aimer le titre, lecture/pause, précédent et suivant ;
+- lecture aléatoire et répétition (file entière ou titre seul) ;
+- barre de progression avec temps écoulé et durée, déplaçable pour se
+  positionner dans le morceau ;
+- volume et bouton muet ;
+- file d'attente, modifiable titre par titre.
+
+### Raccourcis clavier
+
+| Touche | Action |
+| --- | --- |
+| `Espace` | Lecture / pause |
+| `→` / `←` | Avancer / reculer de 5 secondes |
+| `Maj` + `→` / `←` | Titre suivant / précédent |
+| `↑` / `↓` | Monter / baisser le volume |
+| `M` | Couper / rétablir le son |
+| `/` | Aller à la recherche |
+| `Échap` | Fermer un menu, une fenêtre ou la file d'attente |
 
 ## Application Android
 
-```bash
-cd android
-JAVA_HOME=/chemin/vers/jdk-17 bash build.sh   # → dist/onze-heure.apk
-```
+Télécharge l'APK depuis la [dernière release](https://github.com/tear360/onze-heure/releases/latest),
+puis autorise l'installation depuis cette source si Android le demande. Connecte-toi
+avec le même compte que sur le web.
 
-Le script n'utilise pas Gradle : `aapt2` + `javac` + `d8` + `zipalign` +
-`apksigner` depuis le SDK Android. La version se change dans `android/version.json`
-(`versionCode` **doit** augmenter pour que les mises à jour soient détectées).
+L'application vérifie au démarrage si une version plus récente existe et affiche
+alors un bouton de mise à jour dans l'en-tête ; la mise à jour s'installe sans
+passer par le Play Store. Sur le réseau local, elle se connecte directement au
+serveur lorsque l'adresse publique n'est pas joignable.
 
-L'application :
+## Compte et sécurité
 
-- charge https://music.chorizo.dpdns.org, bascule automatiquement sur
-  `http://192.168.1.193:3300` si le site est injoignable (réseau local) ;
-- affiche un bandeau « vX.Y.Z » dans l'en-tête quand une release GitHub plus
-  récente existe, et lance le téléchargement + l'installation de l'APK ;
-- expose `window.OnzeHeureApp` (`getVersionName`, `checkUpdate`, `installUpdate`).
+- **Mot de passe** : modifiable dans **Paramètres → Sécurité**. Le changer ferme
+  les autres sessions ouvertes.
+- **Double authentification (2FA)** : active-la dans **Paramètres → Sécurité**.
+  Scanne le QR code avec une application d'authentification (Aegis, FreeOTP,
+  Google Authenticator, 1Password…) ou saisis la clé affichée à la main, puis
+  valide avec un premier code. Un code à 6 chiffres sera ensuite demandé à
+  chaque connexion. La désactivation se fait avec ton mot de passe.
+- **Perte du téléphone ou de l'application d'authentification** : contacte
+  l'administrateur, qui pourra rétablir ton accès.
+- **Nom affiché** : modifiable dans **Paramètres → Profil**.
+- Ne partage pas ton compte : chaque identifiant correspond à une personne.
 
-### Publier une mise à jour
+## Confidentialité
 
-```bash
-# 1. incrémenter android/version.json (versionCode + versionName)
-cd android && JAVA_HOME=/chemin/vers/jdk-17 bash build.sh
-cd ..
-gh release create v1.1.0 android/dist/onze-heure.apk \
-  --title "Onze Heure 1.1.0" --notes "Nouveautés…"
-```
+- Aucune publicité, aucun traqueur, aucun outil de mesure d'audience.
+- Aucune donnée envoyée à un service tiers : la musique est servie directement
+  par le serveur, et le catalogue reste chez son propriétaire.
+- Le compte ne contient qu'un nom, un identifiant, un mot de passe (stocké
+  haché) et, si tu l'actives, une clé de double authentification.
+- Les titres aimés, les playlists et le volume restent dans le navigateur de
+  ton appareil.
 
-L'app interroge `https://api.github.com/repos/tear360/onze-heure/releases/latest`
-et compare les numéros de version. La clé de signature est dans
-`android/keystore/onze-heure.jks` (non versionnée, mot de passe `onzeheure`) :
-**il faut la conserver**, sinon les mises à jour seront refusées par Android
-(signature différente).
+## Questions fréquentes
 
-## Notes
+**J'ai oublié mon mot de passe.**
+Demande une réinitialisation à l'administrateur : il peut définir un nouveau mot
+de passe pour ton compte.
 
-- Les 5 titres livrés sont des nappes synthétisées par ffmpeg, uniquement là pour
-  que le lecteur soit utilisable avant d'ajouter de vrais fichiers.
-- Likes, playlists et volume sont stockés dans le `localStorage` du navigateur
-  (pas de compte, donc pas de synchronisation entre appareils).
-- Le streaming passe par HTTP `Range` : le seek fonctionne, et un tunnel
-  Cloudflare sert l'audio sans configuration particulière.
+**Mon compte est suspendu ou désactivé.**
+Seul l'administrateur peut réactiver un compte. Contacte-le pour connaître le
+motif.
+
+**Un morceau manque dans la bibliothèque.**
+La musique est ajoutée par l'administrateur du serveur ; signale-lui l'album ou
+le titre absent.
+
+**Je n'entends rien.**
+Vérifie le volume du lecteur et du système, puis clique sur lecture : les
+navigateurs bloquent parfois la lecture automatique tant que la page n'a pas été
+manipulée.
+
+**L'interface semble ne pas avoir changé après une mise à jour.**
+Recharge la page (Ctrl + F5, ou Cmd + Shift + R sur Mac).
+
+**Puis-je écouter hors connexion ?**
+Non : la musique est diffusée par le serveur, une connexion est nécessaire. Le
+lecteur gère le déplacement dans le morceau (seek) pendant l'écoute.
+
+**Puis-je utiliser plusieurs appareils ?**
+Oui, avec le même compte. La bibliothèque et les informations du compte sont
+retrouvées partout ; les playlists et les titres aimés restent propres au
+navigateur de chaque appareil.
+
+## À propos
+
+Onze Heure est un projet personnel : un serveur de musique familial, une
+interface sombre et sobre, et un lecteur qui va droit au but. Le code source est
+public sur [github.com/tear360/onze-heure](https://github.com/tear360/onze-heure).
