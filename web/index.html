@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Onze Heure</title>
-<meta name="theme-color" content="#0a0a0c">
+<meta name="theme-color" content="#000000">
 <meta name="description" content="Onze Heure — ta bibliothèque musicale auto-hébergée.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/a/%%V%%/css/app.css">
@@ -121,6 +121,13 @@
     <main class="view" id="view" tabindex="-1"></main>
   </div>
 </div>
+
+<nav class="mobile-tabs" aria-label="Navigation rapide">
+  <a class="mtab" href="#/" data-route="/"><svg><use href="#i-home"/></svg><span>Accueil</span></a>
+  <a class="mtab" href="#/search" data-route="/search"><svg><use href="#i-search"/></svg><span>Recherche</span></a>
+  <a class="mtab" href="#/library" data-route="/library"><svg><use href="#i-library"/></svg><span>Ma musique</span></a>
+  <a class="mtab" href="#/downloads" data-route="/downloads"><svg><use href="#i-download"/></svg><span>Hors ligne</span></a>
+</nav>
 
 <footer class="player" id="player" data-state="idle">
   <div class="p-now">

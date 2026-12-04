@@ -75,7 +75,7 @@ function routeNode(route) {
 let currentPath = '/';
 
 function setActiveNav(route) {
-  for (const link of document.querySelectorAll('.nav-item')) {
+  for (const link of document.querySelectorAll('.nav-item, .mtab')) {
     const target = link.dataset.route;
     const active = target === '/' ? route.path === '/' : route.path.startsWith(target);
     link.classList.toggle('active', active);
