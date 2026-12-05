@@ -201,20 +201,15 @@ public class MainActivity extends Activity implements Player.Listener {
     private View buildNav() {
         navRow = Ui.horizontal(this);
         navRow.setBackgroundColor(Ui.BG);
-        navRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        navRow.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 12));
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int index = i;
             LinearLayout item = Ui.vertical(this);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            item.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
 
-            final android.widget.ImageView icon = Ui.icon(this, TAB_ICONS[i], 21, Ui.MUTED);
-            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 21), Ui.dp(this, 21)));
-
-            final TextView label = Ui.text(this, TAB_LABELS[i], 10.5f, Ui.MUTED, true);
-            label.setGravity(Gravity.CENTER);
-            label.setPadding(0, Ui.dp(this, 3), 0, 0);
-            item.addView(label);
+            final android.widget.ImageView icon = Ui.icon(this, TAB_ICONS[i], 28, Ui.MUTED);
+            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)));
 
             item.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -226,21 +221,18 @@ public class MainActivity extends Activity implements Player.Listener {
             item.setContentDescription(TAB_LABELS[i]);
             navItems[i] = item;
             navIcons[i] = icon;
-            navLabels[i] = label;
         }
         return navRow;
     }
 
     private final View[] navItems = new View[TAB_LABELS.length];
     private final android.widget.ImageView[] navIcons = new android.widget.ImageView[TAB_LABELS.length];
-    private final TextView[] navLabels = new TextView[TAB_LABELS.length];
 
     /* ------------------------------------------------------------- navigation -- */
 
     private void updateNav() {
         for (int i = 0; i < TAB_LABELS.length; i++) {
             boolean active = stack.isEmpty() ? false : (i == tab && stack.size() == 1);
-            if (navLabels[i] != null) navLabels[i].setTextColor(active ? Ui.ACCENT : Ui.MUTED);
             if (navIcons[i] != null) {
                 navIcons[i].setImageTintList(android.content.res.ColorStateList.valueOf(active ? Ui.ACCENT : Ui.MUTED));
             }

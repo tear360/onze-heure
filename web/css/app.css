@@ -1598,16 +1598,16 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
   }
   .mtab {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 3px;
-    padding: 5px 0;
+    justify-content: center;
+    padding: 9px 0;
     color: var(--fg-dim);
     font-size: 10.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
-  .mtab svg { width: 23px; height: 23px; stroke-width: 1.7; }
+  .mtab span { display: none; }
+  .mtab svg { width: 26px; height: 26px; stroke-width: 1.7; }
   .mtab.active { color: var(--accent); }
 
   .player {
