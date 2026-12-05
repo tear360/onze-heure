@@ -194,7 +194,11 @@ export async function scanLibrary({ musicDirs, coversDir, cacheFile }) {
 
       const ext = path.extname(file).toLowerCase();
       const baseName = path.basename(file, path.extname(file));
-      const dirName = path.basename(path.dirname(file));
+      const parentDir = path.dirname(file);
+      const dirName = path.basename(parentDir);
+      // Un fichier posé à la racine d'un dossier musical n'a pas d'album implicite :
+      // le nom du dossier racine (« Music ») ne doit pas devenir un album.
+      const atMusicRoot = musicDirs.some((dir) => path.resolve(dir) === path.resolve(parentDir));
       let artist = pick(tags, ['artist', 'album_artist', 'albumartist', 'performer']);
       let title = pick(tags, ['title']);
       if (!artist && baseName.includes(' - ')) {
@@ -202,7 +206,7 @@ export async function scanLibrary({ musicDirs, coversDir, cacheFile }) {
         artist = clean(maybeArtist);
         title = title || clean(rest.join(' - '));
       }
-      if (!artist) artist = dirName && dirName !== 'Music' ? dirName : 'Artiste inconnu';
+      if (!artist) artist = dirName && dirName !== 'Music' && !atMusicRoot ? dirName : 'Artiste inconnu';
       if (!title) title = baseName.replace(/^\d{1,3}[\s._-]+/, '');
 
       const duration = Number(audioStream.duration || format.duration || 0);
@@ -211,7 +215,7 @@ export async function scanLibrary({ musicDirs, coversDir, cacheFile }) {
         title,
         artist,
         albumArtist: pick(tags, ['album_artist', 'albumartist']) || artist,
-        album: pick(tags, ['album']) || dirName || 'Sans album',
+        album: pick(tags, ['album']) || (atMusicRoot ? '' : dirName) || 'Sans album',
         year: parseYear(pick(tags, ['date', 'year', 'originaldate', 'tdrc'])),
         genre: pick(tags, ['genre', 'style']),
         trackNo: parseTrackNumber(pick(tags, ['track', 'tracknumber'])),

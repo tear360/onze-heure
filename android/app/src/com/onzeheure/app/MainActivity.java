@@ -53,7 +53,7 @@ public class MainActivity extends Activity implements Player.Listener {
     private Player player;
     private FrameLayout content;
     private TextView headerTitle;
-    private TextView headerAvatar;
+    private Avatar headerAvatar;
     private LinearLayout miniPlayer;
     private View miniArtHolder;
     private TextView miniTitle;
@@ -84,6 +84,7 @@ public class MainActivity extends Activity implements Player.Listener {
         player.addListener(this);
 
         setContentView(buildShell());
+        refreshAccount();
         loadLibrary();
     }
 
@@ -119,16 +120,15 @@ public class MainActivity extends Activity implements Player.Listener {
 
         LinearLayout row = Ui.horizontal(this);
 
-        headerAvatar = Ui.text(this, Ui.initials(Api.userName()), 12, Ui.TEXT, true);
-        headerAvatar.setGravity(Gravity.CENTER);
-        headerAvatar.setBackground(Ui.shape(Ui.RAISED, 999, this));
-        headerAvatar.setOnClickListener(new View.OnClickListener() {
+        headerAvatar = Avatar.create(this, Api.userName(), 34);
+        headerAvatar.view().setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 selectTab(TAB_ACCOUNT);
             }
         });
-        row.addView(headerAvatar, new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
+        headerAvatar.view().setContentDescription("Compte");
+        row.addView(headerAvatar.view(), new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
 
         headerTitle = Ui.text(this, "Onze Heure", 26, Ui.TEXT, true);
         headerTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
@@ -260,7 +260,8 @@ public class MainActivity extends Activity implements Player.Listener {
             case TAB_PLAYLISTS:
                 return new PlaylistsScreen(this);
             case TAB_ACCOUNT:
-                return new SettingsScreen(this);
+                settingsScreen = new SettingsScreen(this);
+                return settingsScreen;
             default:
                 return new HomeScreen(this);
         }
@@ -313,7 +314,19 @@ public class MainActivity extends Activity implements Player.Listener {
     }
 
     void refreshAccount() {
-        if (headerAvatar != null) headerAvatar.setText(Ui.initials(Api.userName()));
+        if (headerAvatar != null) headerAvatar.setName(Api.userName());
+        loadAvatar();
+    }
+
+    /** Affiche la photo de profil dans l'en-tête, ou les initiales à défaut. */
+    private void loadAvatar() {
+        if (headerAvatar == null) return;
+        Api.avatar(new Api.CoverCallback() {
+            @Override
+            public void onCover(android.graphics.Bitmap bitmap) {
+                if (headerAvatar != null) headerAvatar.set(bitmap);
+            }
+        });
     }
 
     /* ---------------------------------------------------------------- données -- */
@@ -406,6 +419,8 @@ public class MainActivity extends Activity implements Player.Listener {
         selectTab(TAB_LIBRARY);
     }
 
+    private SettingsScreen settingsScreen;
+
     private AdminScreen adminScreen;
 
     void openAdmin() {
@@ -422,6 +437,7 @@ public class MainActivity extends Activity implements Player.Listener {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (adminScreen != null && adminScreen.onResult(requestCode, resultCode, data)) return;
+        if (settingsScreen != null && settingsScreen.onResult(requestCode, resultCode, data)) return;
     }
 
     void createPlaylist() {

@@ -50,6 +50,22 @@ export const authApi = {
     return data.user;
   },
 
+  async uploadAvatar(file) {
+    const data = await apiFetch('/api/auth/avatar', {
+      method: 'POST',
+      raw: file,
+      contentType: file.type || 'image/png',
+    });
+    session.set(data.user);
+    return data.user;
+  },
+
+  async removeAvatar() {
+    const data = await apiFetch('/api/auth/avatar', { method: 'DELETE' });
+    session.set(data.user);
+    return data.user;
+  },
+
   changePassword(current, password) {
     return apiFetch('/api/auth/password', { method: 'POST', body: { current, password } });
   },

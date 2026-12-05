@@ -43,6 +43,7 @@ final class Api {
     private static String cookie;
     private static String userName;
     private static String userId;
+    private static String avatarVersion;
 
     private static final LruCache<String, Bitmap> covers = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override
@@ -82,6 +83,7 @@ final class Api {
         base = prefs.getString("base", PRIMARY);
         userName = prefs.getString("user", null);
         userId = prefs.getString("userId", null);
+        avatarVersion = prefs.getString("avatar", null);
     }
 
     static String base() {
@@ -131,13 +133,33 @@ final class Api {
         }
     }
 
+    /** Retient la version de la photo de profil (sert à contourner le cache). */
+    static void rememberAvatar(String version) {
+        avatarVersion = version == null || version.isEmpty() || "null".equals(version) ? null : version;
+        if (context != null) {
+            android.content.SharedPreferences.Editor editor =
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+            if (avatarVersion == null) editor.remove("avatar");
+            else editor.putString("avatar", avatarVersion);
+            editor.apply();
+        }
+    }
+
+    /** Applique un compte renvoyé par le serveur (nom, identifiant, photo). */
+    static void applyUser(JSONObject user) {
+        if (user == null) return;
+        rememberUser(user.optString("name", userName), user.optString("id", userId));
+        rememberAvatar(user.isNull("avatar") ? null : user.optString("avatar", null));
+    }
+
     static void clearSession() {
         cookie = null;
         userName = null;
         userId = null;
+        avatarVersion = null;
         if (context != null) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().remove("cookie").remove("user").remove("userId").apply();
+                    .edit().remove("cookie").remove("user").remove("userId").remove("avatar").apply();
         }
     }
 
@@ -253,8 +275,7 @@ final class Api {
             }
         }
         JSONObject response = request("POST", "/api/auth/login", payload);
-        JSONObject user = response.optJSONObject("user");
-        if (user != null) rememberUser(user.optString("name", username), user.optString("id"));
+        applyUser(response.optJSONObject("user"));
         return response;
     }
 
@@ -441,6 +462,142 @@ final class Api {
         } catch (java.io.UnsupportedEncodingException error) {
             return value == null ? "" : value;
         }
+    }
+
+    /* ---------------------------------------------------------------- avatar -- */
+
+    /** Envoie une image de profil (corps binaire) et retient la nouvelle version. */
+    static void uploadAvatar(InputStream input, long size, String type) throws Failure, IOException {
+        JSONObject response = uploadBinary("/api/auth/avatar", type == null ? "image/jpeg" : type, input, size);
+        applyUser(response.optJSONObject("user"));
+    }
+
+    static void deleteAvatar() throws Failure, IOException {
+        JSONObject response = request("DELETE", "/api/auth/avatar", null);
+        applyUser(response.optJSONObject("user"));
+        rememberAvatar(null);
+    }
+
+    /** Charge la photo de profil (null si le compte n'en a pas). Callback sur le thread UI. */
+    static void avatar(final CoverCallback callback) {
+        final String id = userId;
+        final String version = avatarVersion;
+        if (id == null || version == null) {
+            callback.onCover(null);
+            return;
+        }
+        final String key = "avatar:" + id + ":" + version;
+        Bitmap cached = covers.get(key);
+        if (cached != null) {
+            callback.onCover(cached);
+            return;
+        }
+        pool.execute(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap bitmap = loadAvatar(id, version);
+                if (bitmap != null) covers.put(key, bitmap);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.onCover(bitmap);
+                    }
+                });
+            }
+        });
+    }
+
+    private static Bitmap loadAvatar(String id, String version) {
+        String first = base;
+        String second = PRIMARY.equals(first) ? FALLBACK : PRIMARY;
+        for (String origin : new String[]{first, second}) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(origin
+                        + "/api/avatar/" + encode(id) + "?v=" + encode(version)).openConnection();
+                connection.setConnectTimeout(TIMEOUT_CONNECT);
+                connection.setReadTimeout(TIMEOUT_READ);
+                connection.setRequestProperty("User-Agent", "OnzeHeureApp/" + BuildInfo.VERSION_NAME);
+                if (cookie != null && !cookie.isEmpty()) {
+                    connection.setRequestProperty("Cookie", cookie);
+                }
+                if (connection.getResponseCode() != 200) continue;
+                InputStream stream = connection.getInputStream();
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                byte[] chunk = new byte[16384];
+                int count;
+                while ((count = stream.read(chunk)) != -1) buffer.write(chunk, 0, count);
+                stream.close();
+                byte[] bytes = buffer.toByteArray();
+                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap != null) {
+                    rememberBase(origin);
+                    return bitmap;
+                }
+            } catch (Exception ignored) {
+                // essaie l'autre adresse
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private static JSONObject uploadBinary(String path, String type, InputStream input, long size)
+            throws Failure, IOException {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(base + path).openConnection();
+            connection.setConnectTimeout(TIMEOUT_CONNECT);
+            connection.setReadTimeout(UPLOAD_TIMEOUT);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Content-Type", type);
+            connection.setRequestProperty("User-Agent", "OnzeHeureApp/" + BuildInfo.VERSION_NAME);
+            if (cookie != null && !cookie.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookie);
+            }
+            if (size > 0) {
+                connection.setFixedLengthStreamingMode(size);
+            } else {
+                connection.setChunkedStreamingMode(64 * 1024);
+            }
+
+            OutputStream output = connection.getOutputStream();
+            byte[] chunk = new byte[65536];
+            int count;
+            while ((count = input.read(chunk)) != -1) output.write(chunk, 0, count);
+            output.flush();
+            output.close();
+            input.close();
+
+            int status = connection.getResponseCode();
+            String text = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            JSONObject json = null;
+            if (text != null && !text.trim().isEmpty()) {
+                try {
+                    json = new JSONObject(text);
+                } catch (JSONException ignored) {
+                    json = null;
+                }
+            }
+            if (status >= 400) {
+                String message = json == null ? "Envoi impossible (" + status + ")"
+                        : json.optString("error", "Envoi impossible (" + status + ")");
+                String code = json == null ? null : json.optString("code", null);
+                throw new Failure(status, message, code);
+            }
+            return json == null ? new JSONObject() : json;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    /* --------------------------------------------------------------- paroles -- */
+
+    static JSONObject lyrics(String trackId) throws Failure, IOException {
+        return request("GET", "/api/lyrics/" + encode(trackId), null);
     }
 
     /* ------------------------------------------------------------- pochettes -- */

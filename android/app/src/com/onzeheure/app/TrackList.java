@@ -1,10 +1,14 @@
 package com.onzeheure.app;
 
+import android.app.Dialog;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -176,7 +180,88 @@ final class TrackList {
                 host.openArtist(track.artistId);
             }
         }));
+        items.add(new Dialogs.Item(R.drawable.ic_lyrics, "Paroles", false, new Runnable() {
+            @Override
+            public void run() {
+                showLyrics(host, track);
+            }
+        }));
         Dialogs.menu(host, track.title, items);
+    }
+
+    /** Affiche les paroles d'un titre, récupérées et mises en cache par le serveur. */
+    private static void showLyrics(final MainActivity host, final Library.Track track) {
+        LinearLayout card = Dialogs.card(host);
+        card.addView(Ui.text(host, "Paroles", 16, Ui.TEXT, true));
+        card.addView(Ui.spacer(host, 4));
+        card.addView(Ui.text(host, track.title + " · " + track.artist, 12.5f, Ui.MUTED, false));
+        card.addView(Ui.spacer(host, 12));
+
+        final TextView body = Ui.text(host, "Recherche des paroles…", 13.5f, Ui.MUTED, false);
+        body.setLineSpacing(Ui.dp(host, 3), 1f);
+        body.setTextIsSelectable(true);
+
+        ScrollView scroll = new ScrollView(host);
+        scroll.setPadding(0, 0, Ui.dp(host, 6), 0);
+        scroll.addView(body);
+        card.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 320)));
+
+        final Dialog dialog = Dialogs.base(host, card);
+        LinearLayout row = Ui.horizontal(host);
+        row.setGravity(Gravity.END);
+        row.setPadding(0, Ui.dp(host, 12), 0, 0);
+        row.addView(Ui.ghostButton(host, "Fermer", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        }));
+        card.addView(row);
+        dialog.show();
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String lyrics = null;
+                String fallback = "Aucune parole trouvée pour ce titre.";
+                try {
+                    JSONObject data = Api.lyrics(track.id);
+                    if (data.optBoolean("instrumental")) {
+                        fallback = "Morceau instrumental : pas de paroles.";
+                    } else {
+                        lyrics = data.optString("plain", "").trim();
+                        if (lyrics.isEmpty()) {
+                            // Paroles synchronisées : on retire les horodatages LRC.
+                            StringBuilder plain = new StringBuilder();
+                            for (String line : data.optString("synced", "").split("\n")) {
+                                String clean = line.replaceAll("^\\[\\d{1,2}:\\d{2}(?:[.:]\\d{1,3})?\\]", "").trim();
+                                if (!clean.isEmpty()) plain.append(clean).append('\n');
+                            }
+                            lyrics = plain.toString().trim();
+                        }
+                        if (lyrics.isEmpty()) lyrics = null;
+                    }
+                } catch (Exception failure) {
+                    fallback = failure.getMessage() == null
+                            ? "Paroles indisponibles pour le moment." : failure.getMessage();
+                }
+                final String text = lyrics;
+                final String empty = fallback;
+                host.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (text == null) {
+                            body.setText(empty);
+                            body.setTextColor(Ui.MUTED);
+                        } else {
+                            body.setText(text);
+                            body.setTextColor(Ui.TEXT);
+                        }
+                    }
+                });
+            }
+        }, "lyrics").start();
     }
 
     private static void addToPlaylist(final MainActivity host, final Library.Track track) {

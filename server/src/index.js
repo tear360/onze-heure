@@ -26,7 +26,42 @@ const MUSIC_DIRS = (process.env.MUSIC_DIRS || '/DATA/Media/Music')
   .filter(Boolean);
 const SCAN_INTERVAL_MS = Number(process.env.SCAN_INTERVAL_MS || 5 * 60 * 1000);
 const COVERS_DIR = path.join(DATA_DIR, 'covers');
+const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 const COOKIE_NAME = 'oh_session';
+
+// Photos de profil : PNG, JPEG ou WebP, 3 Mo maximum.
+const MAX_AVATAR_BYTES = 3 * 1024 * 1024;
+const AVATAR_TYPES = [
+  { type: 'image/png', ext: '.png', test: (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  { type: 'image/jpeg', ext: '.jpg', test: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  {
+    type: 'image/webp',
+    ext: '.webp',
+    test: (b) => b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP',
+  },
+];
+
+/** Lit un corps binaire avec plafond de taille. */
+async function readBinary(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AuthError('Image trop volumineuse (3 Mo maximum).', 413, 'too_large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Fichier de photo existant pour un compte, quelle que soit son extension. */
+async function avatarFile(id) {
+  for (const kind of AVATAR_TYPES) {
+    const file = path.join(AVATARS_DIR, `${id}${kind.ext}`);
+    const info = await fsp.stat(file).catch(() => null);
+    if (info && info.isFile() && info.size > 0) return { file, type: kind.type, size: info.size };
+  }
+  return null;
+}
 
 // Version des ressources front, dérivée de la date de modification la plus récente.
 // Injectée dans les pages HTML pour que chaque déploiement contourne les caches
@@ -459,6 +494,38 @@ function isPublicPath(pathname) {
 
 async function handleAuthRoutes(req, res, pathname) {
   if (!pathname.startsWith('/api/auth/')) return false;
+
+  // Photo de profil : le corps est une image brute, lue avant tout parsing JSON.
+  if (pathname === '/api/auth/avatar') {
+    if (!req.session) throw new AuthError('Session expirée, reconnecte-toi.', 401, 'unauthenticated');
+    const account = req.session.user;
+
+    if (req.method === 'POST') {
+      const buffer = await readBinary(req, MAX_AVATAR_BYTES);
+      const kind = AVATAR_TYPES.find((candidate) => candidate.test(buffer));
+      if (!kind) throw new AuthError('Choisis une image PNG, JPEG ou WebP.', 400, 'avatar_format');
+      await fsp.mkdir(AVATARS_DIR, { recursive: true });
+      const previous = await avatarFile(account.id);
+      if (previous) await fsp.rm(previous.file, { force: true }).catch(() => {});
+      await fsp.writeFile(path.join(AVATARS_DIR, `${account.id}${kind.ext}`), buffer);
+      account.avatar = Date.now();
+      account.avatarType = kind.type;
+      await auth.saveUser(account);
+      sendJson(res, 200, { user: auth.publicUser(account) });
+      return true;
+    }
+
+    if (req.method === 'DELETE') {
+      const previous = await avatarFile(account.id);
+      if (previous) await fsp.rm(previous.file, { force: true }).catch(() => {});
+      account.avatar = null;
+      account.avatarType = null;
+      await auth.saveUser(account);
+      sendJson(res, 200, { user: auth.publicUser(account) });
+      return true;
+    }
+  }
+
   // Le corps n'est lu qu'ici : les routes admin lisent le leur.
   const body = req.method === 'POST' ? await readJson(req) : {};
 
@@ -669,14 +736,18 @@ async function handleAdminRoutes(req, res, pathname) {
       throw new AuthError('Format audio non pris en charge.', 400, 'unsupported');
     }
     const baseName = safeSegment(path.basename(rawName, ext), 'titre');
-    const albumDir = safeSegment(params.get('album'), 'Imports');
     const musicDir = MUSIC_DIRS[0];
     if (!musicDir) throw new AuthError('Aucun dossier musical configuré.', 500, 'no_music_dir');
+    const requestedAlbum = String(params.get('album') || '').trim();
+    // Sans album explicite, le fichier va à la racine de la bibliothèque : pas de
+    // dossier « Imports » qui deviendrait un faux album au scan suivant.
+    const albumDir = requestedAlbum ? safeSegment(requestedAlbum, 'Sans album') : '';
+    const folder = albumDir ? path.join(musicDir, albumDir) : musicDir;
 
-    let target = path.join(musicDir, albumDir, `${baseName}${ext}`);
+    let target = path.join(folder, `${baseName}${ext}`);
     let counter = 2;
     while (fs.existsSync(target)) {
-      target = path.join(musicDir, albumDir, `${baseName} (${counter})${ext}`);
+      target = path.join(folder, `${baseName} (${counter})${ext}`);
       counter += 1;
     }
 
@@ -850,6 +921,23 @@ async function handleApi(req, res, url) {
 
   // Tout le reste est privé : bibliothèque, scan, métadonnées.
   if (!req.session) throw new AuthError('Authentification requise.', 401, 'unauthenticated');
+
+  const avatarMatch = /^\/api\/avatar\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (avatarMatch && req.method === 'GET') {
+    const owner = auth.user(avatarMatch[1]);
+    const file = owner && owner.avatar ? await avatarFile(owner.id) : null;
+    if (!file) throw new AuthError('Aucune photo de profil.', 404, 'not_found');
+    res.writeHead(200, {
+      'Content-Type': file.type,
+      'Content-Length': file.size,
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    const stream = fs.createReadStream(file.file);
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+    return true;
+  }
 
   if (pathname === '/api/library' && req.method === 'GET') {
     const payload = libraryPayload();

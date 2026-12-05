@@ -7,12 +7,22 @@ export class ApiError extends Error {
 }
 
 /** Fetch JSON avec gestion centralisée de la session expirée. */
-export async function apiFetch(path, { method = 'GET', body } = {}) {
+export async function apiFetch(path, { method = 'GET', body, raw, contentType } = {}) {
+  const headers = { Accept: 'application/json' };
+  let requestBody;
+  if (raw !== undefined) {
+    headers['Content-Type'] = contentType || 'application/octet-stream';
+    requestBody = raw;
+  } else if (body) {
+    headers['Content-Type'] = 'application/json';
+    requestBody = JSON.stringify(body);
+  }
+
   const response = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers,
+    body: requestBody,
   });
 
   const text = await response.text();

@@ -622,6 +622,66 @@ function panel(title, description, content, action) {
 function profilePanel(user) {
   const nameInput = el('input', { class: 'input', value: user.name, maxlength: '60', 'aria-label': 'Nom affiché' });
 
+  const photoInput = el('input', {
+    type: 'file',
+    accept: 'image/png,image/jpeg,image/webp',
+    hidden: true,
+    onchange: async () => {
+      const file = photoInput.files && photoInput.files[0];
+      photoInput.value = '';
+      if (!file) return;
+      if (file.size > 3 * 1024 * 1024) {
+        toast('Image trop lourde (3 Mo maximum)', 'error');
+        return;
+      }
+      try {
+        await authApi.uploadAvatar(file);
+        window.dispatchEvent(new Event('oh:account'));
+        toast('Photo de profil mise à jour');
+        refresh();
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    },
+  });
+
+  const photoPreview = user.avatar
+    ? el('img', {
+      class: 'avatar-photo',
+      src: `/api/avatar/${user.id}?v=${user.avatar}`,
+      alt: 'Photo de profil',
+    })
+    : el('span', {
+      class: 'avatar-photo avatar-photo-empty',
+      text: initials(user.name || user.username).toUpperCase(),
+      'aria-hidden': 'true',
+    });
+
+  const photoActions = el('div', { class: 'photo-actions' },
+    el('button', {
+      class: 'btn btn-secondary',
+      type: 'button',
+      text: user.avatar ? 'Changer la photo' : 'Ajouter une photo',
+      onclick: () => photoInput.click(),
+    }),
+    user.avatar ? el('button', {
+      class: 'btn',
+      type: 'button',
+      text: 'Supprimer la photo',
+      onclick: async () => {
+        try {
+          await authApi.removeAvatar();
+          window.dispatchEvent(new Event('oh:account'));
+          toast('Photo supprimée');
+          refresh();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      },
+    }) : null,
+    photoInput,
+  );
+
   const form = el('form', {
     onsubmit: async (event) => {
       event.preventDefault();
@@ -669,6 +729,8 @@ function profilePanel(user) {
   );
 
   return el('div', { class: 'section' },
+    panel('Photo de profil', 'Une image PNG, JPEG ou WebP de 3 Mo maximum.',
+      el('div', { class: 'photo-row' }, photoPreview, photoActions)),
     panel('Profil', 'Ton nom s’affiche dans l’application et dans la barre latérale.', form),
     panel('Informations du compte', null, info),
   );

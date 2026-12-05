@@ -115,6 +115,10 @@ function renderAccount() {
   const user = session.user;
   if (!user) return;
   dom.avatar.textContent = initials(user.name || user.username).toUpperCase().slice(0, 2);
+  dom.avatar.classList.toggle('has-photo', Boolean(user.avatar));
+  dom.avatar.style.backgroundImage = user.avatar
+    ? `url("/api/avatar/${user.id}?v=${user.avatar}")`
+    : '';
   dom.accountName.textContent = user.name;
 
   const adminNav = document.getElementById('adminNav');
@@ -140,7 +144,6 @@ function openAccountMenu() {
 
   if (user?.role === 'admin') {
     items.push({ label: 'Administration', icon: 'shield', onClick: () => { location.hash = '#/admin'; } });
-    items.push({ label: 'Gérer les comptes', icon: 'users', onClick: () => { location.hash = '#/settings?tab=accounts'; } });
   }
 
   items.push('-', { label: 'Se déconnecter', icon: 'logout', danger: true, onClick: logout });

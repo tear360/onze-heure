@@ -162,6 +162,7 @@ export class Auth {
       totpEnabled: Boolean(user.totp && user.totp.enabled),
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt || null,
+      avatar: user.avatar || null,
     };
   }
 

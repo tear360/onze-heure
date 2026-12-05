@@ -1,7 +1,12 @@
 package com.onzeheure.app;
 
+import android.app.Activity;
+import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.graphics.Color;
 import android.util.Base64;
 import android.view.Gravity;
@@ -17,6 +22,8 @@ import org.json.JSONObject;
 
 /** Paramètres du compte : profil, sécurité, mises à jour. */
 final class SettingsScreen implements MainActivity.Screen {
+
+    private static final int PICK_AVATAR = 4310;
 
     private final MainActivity host;
     private LinearLayout page;
@@ -109,6 +116,40 @@ final class SettingsScreen implements MainActivity.Screen {
 
     private View profileSection() {
         final LinearLayout panel = panel("Profil");
+
+        final Avatar avatar = Avatar.create(host, user.optString("name"), 64);
+        Api.avatar(new Api.CoverCallback() {
+            @Override
+            public void onCover(Bitmap bitmap) {
+                avatar.set(bitmap);
+            }
+        });
+
+        LinearLayout photoRow = Ui.horizontal(host);
+        photoRow.addView(avatar.view());
+
+        LinearLayout photoActions = Ui.vertical(host);
+        photoActions.setPadding(Ui.dp(host, 14), 0, 0, 0);
+        photoActions.addView(Ui.secondaryButton(host, "Changer la photo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickAvatar();
+            }
+        }));
+        if (!user.isNull("avatar") && user.optLong("avatar", 0) > 0) {
+            photoActions.addView(Ui.spacer(host, 8));
+            photoActions.addView(Ui.ghostButton(host, "Supprimer la photo", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    removeAvatar();
+                }
+            }));
+        }
+        photoRow.addView(photoActions, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(photoRow);
+        panel.addView(Ui.spacer(host, 14));
+
         final EditText name = Ui.edit(host, "Nom affiché");
         name.setText(user.optString("name"));
         panel.addView(name);
@@ -390,12 +431,102 @@ final class SettingsScreen implements MainActivity.Screen {
                 });
     }
 
+    /* ------------------------------------------------------- photo de profil -- */
+
+    private void pickAvatar() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            host.startActivityForResult(intent, PICK_AVATAR);
+        } catch (Exception error) {
+            Ui.toast(host, "Aucune application de fichiers disponible");
+        }
+    }
+
+    boolean onResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != PICK_AVATAR) return false;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return true;
+        uploadAvatar(data.getData());
+        return true;
+    }
+
+    private void uploadAvatar(final Uri uri) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String message = null;
+                try {
+                    String type = host.getContentResolver().getType(uri);
+                    java.io.InputStream input = host.getContentResolver().openInputStream(uri);
+                    if (input == null) throw new Exception("Image illisible");
+                    long size = -1;
+                    Cursor cursor = host.getContentResolver().query(uri, null, null, null, null);
+                    if (cursor != null) {
+                        int index = cursor.getColumnIndex(OpenableColumns.SIZE);
+                        if (index >= 0 && cursor.moveToFirst()) size = cursor.getLong(index);
+                        cursor.close();
+                    }
+                    Api.uploadAvatar(input, size, type);
+                } catch (Exception failure) {
+                    message = failure.getMessage();
+                }
+                final String errorMessage = message;
+                host.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (errorMessage != null) {
+                            Ui.toast(host, errorMessage);
+                        } else {
+                            Ui.toast(host, "Photo de profil mise à jour");
+                            host.refreshAccount();
+                            load();
+                        }
+                    }
+                });
+            }
+        }, "settings-avatar").start();
+    }
+
+    private void removeAvatar() {
+        Dialogs.confirm(host, "Supprimer la photo", "Tu pourras en choisir une autre à tout moment.",
+                "Supprimer", true, new Runnable() {
+                    @Override
+                    public void run() {
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                String message = null;
+                                try {
+                                    Api.deleteAvatar();
+                                } catch (Exception failure) {
+                                    message = failure.getMessage();
+                                }
+                                final String errorMessage = message;
+                                host.runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (errorMessage != null) {
+                                            Ui.toast(host, errorMessage);
+                                        } else {
+                                            Ui.toast(host, "Photo supprimée");
+                                            host.refreshAccount();
+                                            load();
+                                        }
+                                    }
+                                });
+                            }
+                        }, "settings-avatar-delete").start();
+                    }
+                });
+    }
+
     private View adminSection() {
-        final LinearLayout panel = panel("Comptes");
-        panel.addView(Ui.text(host, "Crée, suspends ou supprime les accès au service.",
+        final LinearLayout panel = panel("Administration");
+        panel.addView(Ui.text(host, "Importe des titres, corrige les albums et gère les comptes.",
                 12.5f, Ui.MUTED, false));
         panel.addView(Ui.spacer(host, 10));
-        panel.addView(Ui.secondaryButton(host, "Gérer les comptes", new View.OnClickListener() {
+        panel.addView(Ui.secondaryButton(host, "Administration", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 host.openAdmin();
