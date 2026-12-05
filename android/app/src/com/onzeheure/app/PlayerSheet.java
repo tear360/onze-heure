@@ -163,7 +163,8 @@ final class PlayerSheet {
             public void onClick(View v) {
                 Library.Track track = player.current();
                 if (track == null) return;
-                Store.toggleLike(track.id);
+                boolean liked = Store.toggleLike(track.id);
+                Ui.toast(host, liked ? "Ajouté aux titres aimés" : "Retiré des titres aimés");
                 host.refreshPlayerBar();
                 render(host, player, title, artist, artBox, artSize, playIcon, like, seek, current, total, false);
             }

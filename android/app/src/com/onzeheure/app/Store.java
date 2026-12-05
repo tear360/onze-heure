@@ -30,8 +30,17 @@ final class Store {
     }
 
     static void init(Context context, String userId) {
-        prefs = context.getApplicationContext().getSharedPreferences("onzeheure.data", Context.MODE_PRIVATE);
-        key = "state." + (userId == null || userId.isEmpty() ? "anon" : userId);
+        SharedPreferences store = context.getApplicationContext()
+                .getSharedPreferences("onzeheure.data", Context.MODE_PRIVATE);
+        String nextKey = "state." + (userId == null || userId.isEmpty() ? "anon" : userId);
+        // Même compte : ne pas relire le disque, sinon une modification récente
+        // (like, playlist) faite en mémoire serait écrasée par l'ancienne valeur.
+        if (prefs != null && nextKey.equals(key)) {
+            prefs = store;
+            return;
+        }
+        prefs = store;
+        key = nextKey;
         load();
     }
 
@@ -108,6 +117,7 @@ final class Store {
     }
 
     static boolean toggleLike(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return false;
         boolean added;
         if (likes.remove(trackId)) {
             added = false;

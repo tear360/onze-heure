@@ -94,6 +94,7 @@ final class TrackList {
                         ((android.widget.ImageView) ((ViewGroup) v).getChildAt(0))
                                 .setImageTintList(android.content.res.ColorStateList.valueOf(
                                         liked ? Ui.ACCENT : Ui.FAINT));
+                        Ui.toast(host, liked ? "Ajouté aux titres aimés" : "Retiré des titres aimés");
                         if (onChange != null) onChange.changed();
                     }
                 });

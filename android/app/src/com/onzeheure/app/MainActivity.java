@@ -66,6 +66,9 @@ public class MainActivity extends Activity implements Player.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Api.init(this);
+        // Chargé tout de suite : les titres aimés restent disponibles même si la
+        // bibliothèque met du temps à revenir (ou échoue).
+        Store.init(this, Api.userId());
 
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
