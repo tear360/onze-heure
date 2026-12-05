@@ -43,10 +43,22 @@ final class AlbumScreen implements MainActivity.Screen {
                 Detail.meta(album.artist, album.year > 0 ? String.valueOf(album.year) : null,
                         Ui.plural(tracks.size(), "titre", "titres")),
                 Detail.playButton(host, tracks, album.title),
-                Detail.shuffleButton(host, tracks, album.title)));
+                Detail.shuffleButton(host, tracks, album.title),
+                libraryButton(host, album)));
 
         page.addView(TrackList.build(host, tracks, album.title, null, null));
         return scroll;
+    }
+
+    private View libraryButton(final MainActivity host, final Library.Album album) {
+        boolean inside = host.library().albumInLibrary(album);
+        return Ui.secondaryButton(host, inside ? "Retirer de ma bibliothèque" : "Ajouter à ma bibliothèque",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Detail.toggleLibrary(host, "albumId", album.id, !host.library().albumInLibrary(album));
+                    }
+                });
     }
 
     static View spacer(MainActivity host) {

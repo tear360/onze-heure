@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Catalogue musical renvoyé par /api/library. */
 final class Library {
@@ -80,6 +82,8 @@ final class Library {
     final Map<String, Track> tracksById = new HashMap<>();
     final Map<String, Album> albumsById = new HashMap<>();
     final Map<String, Artist> artistsById = new HashMap<>();
+    /** Titres que le compte a ajoutés à sa bibliothèque (vide par défaut). */
+    final Set<String> libraryIds = new HashSet<>();
 
     static Library parse(JSONObject data) {
         Library library = new Library();
@@ -164,6 +168,13 @@ final class Library {
                 if (!genre.name.isEmpty()) library.genres.add(genre);
             }
         }
+        JSONArray myLibrary = data.optJSONArray("libraryIds");
+        if (myLibrary != null) {
+            for (int i = 0; i < myLibrary.length(); i++) {
+                String id = myLibrary.optString(i);
+                if (id != null && !id.isEmpty()) library.libraryIds.add(id);
+            }
+        }
         return library;
     }
 
@@ -177,6 +188,50 @@ final class Library {
 
     Artist artist(String id) {
         return id == null ? null : artistsById.get(id);
+    }
+
+    boolean inLibrary(String trackId) {
+        return trackId != null && libraryIds.contains(trackId);
+    }
+
+    boolean albumInLibrary(Album album) {
+        if (album == null) return false;
+        for (String id : album.trackIds) {
+            if (libraryIds.contains(id)) return true;
+        }
+        return false;
+    }
+
+    boolean artistInLibrary(Artist artist) {
+        if (artist == null) return false;
+        for (String id : artist.trackIds) {
+            if (libraryIds.contains(id)) return true;
+        }
+        return false;
+    }
+
+    List<Track> libraryTracks() {
+        List<Track> result = new ArrayList<>();
+        for (Track track : tracks) {
+            if (libraryIds.contains(track.id)) result.add(track);
+        }
+        return result;
+    }
+
+    List<Album> libraryAlbums() {
+        List<Album> result = new ArrayList<>();
+        for (Album album : albums) {
+            if (albumInLibrary(album)) result.add(album);
+        }
+        return result;
+    }
+
+    List<String> libraryTrackIds() {
+        List<String> ids = new ArrayList<>();
+        for (Track track : tracks) {
+            if (libraryIds.contains(track.id)) ids.add(track.id);
+        }
+        return ids;
     }
 
     List<Track> albumTracks(Album album) {

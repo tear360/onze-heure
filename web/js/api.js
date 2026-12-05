@@ -50,12 +50,14 @@ export const Lib = {
   tracks: new Map(),
   albums: new Map(),
   artists: new Map(),
+  libraryIds: new Set(),
 
   use(data) {
     this.data = data;
     this.tracks = new Map((data.tracks || []).map((track) => [track.id, track]));
     this.albums = new Map((data.albums || []).map((album) => [album.id, album]));
     this.artists = new Map((data.artists || []).map((artist) => [artist.id, artist]));
+    this.libraryIds = new Set(Array.isArray(data.libraryIds) ? data.libraryIds : []);
     return data;
   },
 
@@ -106,6 +108,28 @@ export const Lib = {
   allTracks() { return this.data?.tracks || []; },
   allAlbums() { return this.data?.albums || []; },
   allArtists() { return this.data?.artists || []; },
+
+  /* --- bibliothèque personnelle (le catalogue complet reste servi à part) --- */
+
+  inLibrary(trackId) { return this.libraryIds.has(trackId); },
+
+  libraryTracks() { return this.allTracks().filter((track) => this.libraryIds.has(track.id)); },
+
+  libraryAlbums() {
+    return this.allAlbums().filter((album) => (album.trackIds || []).some((id) => this.libraryIds.has(id)));
+  },
+
+  libraryArtists() {
+    return this.allArtists().filter((artist) => (artist.trackIds || []).some((id) => this.libraryIds.has(id)));
+  },
+
+  /** Ajoute (ou retire) des titres, un album ou un artiste à la bibliothèque du compte. */
+  async setLibrary(target, add = true) {
+    const body = typeof target === 'string' ? { trackId: target } : target;
+    const data = await apiFetch(`/api/library/${add ? 'add' : 'remove'}`, { method: 'POST', body });
+    this.libraryIds = new Set(Array.isArray(data.libraryIds) ? data.libraryIds : []);
+    return this.libraryIds;
+  },
 
   coverUrl(item) {
     if (!item || item.hasCover !== true) return null;

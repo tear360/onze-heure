@@ -232,7 +232,8 @@ async function runScan(reason) {
   }
 }
 
-function libraryPayload() {
+function libraryPayload(session) {
+  const user = session && session.user;
   return JSON.stringify({
     generatedAt: library.generatedAt,
     lastScanAt,
@@ -240,6 +241,9 @@ function libraryPayload() {
     musicDirs: MUSIC_DIRS,
     stats: library.stats,
     genres: library.genres,
+    // Le catalogue complet reste envoyé (recherche, suggestions) ; la
+    // bibliothèque d'un compte n'est que la liste des titres qu'il a ajoutés.
+    libraryIds: user && Array.isArray(user.library) ? user.library : [],
     tracks: library.tracks.map(publicTrack),
     albums: library.albums,
     artists: library.artists,
@@ -765,6 +769,12 @@ async function handleAdminRoutes(req, res, pathname) {
       await refreshLibrary();
     }
     const saved = library.tracks.find((track) => track.id === added.id) || added;
+    // Un fichier importé depuis l'app entre directement dans la bibliothèque
+    // de la personne qui l'a envoyé.
+    const myLibrary = Array.isArray(viewer.library) ? viewer.library : [];
+    if (!myLibrary.includes(saved.id)) {
+      await auth.setLibrary(viewer.id, [saved.id, ...myLibrary]);
+    }
     sendJson(res, 201, {
       track: publicTrack(saved),
       album: library.albums.find((album) => album.id === saved.albumId) || null,
@@ -964,7 +974,7 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/library' && req.method === 'GET') {
-    const payload = libraryPayload();
+    const payload = libraryPayload(req.session);
     if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
       const buffer = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 6 });
       res.writeHead(200, {
@@ -978,6 +988,33 @@ async function handleApi(req, res, url) {
       return true;
     }
     sendJson(res, 200, JSON.parse(payload));
+    return true;
+  }
+
+  if ((pathname === '/api/library/add' || pathname === '/api/library/remove') && req.method === 'POST') {
+    const body = await readJson(req);
+    const user = req.session.user;
+    const ids = [];
+    if (body.trackId) ids.push(String(body.trackId));
+    if (Array.isArray(body.trackIds)) ids.push(...body.trackIds.map(String));
+    if (body.albumId) {
+      const album = library.albums.find((candidate) => candidate.id === String(body.albumId));
+      if (!album) throw new AuthError('Album introuvable.', 404, 'not_found');
+      ids.push(...(album.trackIds || []));
+    }
+    if (body.artistId) {
+      const artist = library.artists.find((candidate) => candidate.id === String(body.artistId));
+      if (!artist) throw new AuthError('Artiste introuvable.', 404, 'not_found');
+      ids.push(...(artist.trackIds || []));
+    }
+    const known = ids.filter((id) => trackIndex.has(id));
+    if (!known.length) throw new AuthError('Titre introuvable.', 404, 'not_found');
+    const current = Array.isArray(user.library) ? user.library : [];
+    const next = pathname.endsWith('/add')
+      ? [...known, ...current.filter((id) => !known.includes(id))]
+      : current.filter((id) => !known.includes(id));
+    const saved = await auth.setLibrary(user.id, next);
+    sendJson(res, 200, { libraryIds: saved });
     return true;
   }
 

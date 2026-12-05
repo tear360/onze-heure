@@ -224,8 +224,9 @@ final class Player {
     }
 
     void playMix() {
-        if (library == null || library.tracks.isEmpty()) return;
-        List<String> ids = library.allTrackIds();
+        if (library == null) return;
+        List<String> ids = library.libraryTrackIds();
+        if (ids.isEmpty()) return;
         Collections.shuffle(ids);
         playQueue(ids, 0, "Mix de 11h");
     }

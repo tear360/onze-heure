@@ -377,6 +377,11 @@ final class Api {
         request("DELETE", "/api/admin/albums/" + encode(id) + "?files=" + (deleteFiles ? "1" : "0"), null);
     }
 
+    /** Ajoute (ou retire) un titre, un album ou un artiste à la bibliothèque du compte. */
+    static void librarySet(String key, String id, boolean add) throws Failure, IOException {
+        request("POST", add ? "/api/library/add" : "/api/library/remove", body(key, id));
+    }
+
     /** Envoie un fichier audio brut (corps de la requête) vers la bibliothèque. */
     static JSONObject adminUpload(InputStream input, long size, String filename, String album, String artist)
             throws Failure, IOException {

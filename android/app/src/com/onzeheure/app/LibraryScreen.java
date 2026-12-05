@@ -183,9 +183,16 @@ final class LibraryScreen implements MainActivity.Screen {
         content.removeAllViews();
         Library library = host.library();
 
+        if (library.libraryIds.isEmpty()) {
+            content.addView(Ui.empty(host, R.drawable.ic_library, "Bibliothèque vide",
+                    "Ajoute des albums, des titres ou des artistes depuis la recherche pour les retrouver ici."));
+            return;
+        }
+
         if (tab == 0) {
             List<Library.Album> albums = new ArrayList<Library.Album>();
             for (Library.Album album : library.sortedAlbums(sort)) {
+                if (!library.albumInLibrary(album)) continue;
                 if (filter.isEmpty() || matches(album.title) || matches(album.artist)) albums.add(album);
             }
             if (albums.isEmpty()) {
@@ -200,6 +207,7 @@ final class LibraryScreen implements MainActivity.Screen {
         if (tab == 1) {
             List<Library.Track> tracks = new ArrayList<Library.Track>();
             for (Library.Track track : library.sortedTracks(sort)) {
+                if (!library.inLibrary(track.id)) continue;
                 if (filter.isEmpty() || matches(track.title) || matches(track.artist) || matches(track.album)) {
                     tracks.add(track);
                 }
@@ -215,6 +223,7 @@ final class LibraryScreen implements MainActivity.Screen {
 
         List<Library.Artist> artists = new ArrayList<Library.Artist>();
         for (Library.Artist artist : library.sortedArtists(sort)) {
+            if (!library.artistInLibrary(artist)) continue;
             if (filter.isEmpty() || matches(artist.name)) artists.add(artist);
         }
         if (artists.isEmpty()) {

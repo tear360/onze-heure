@@ -163,6 +163,14 @@ final class TrackList {
                 else host.refresh();
             }
         }));
+        final boolean inLibrary = host.library().inLibrary(track.id);
+        items.add(new Dialogs.Item(inLibrary ? R.drawable.ic_check : R.drawable.ic_plus,
+                inLibrary ? "Retirer de ma bibliothèque" : "Ajouter à ma bibliothèque", false, new Runnable() {
+            @Override
+            public void run() {
+                Detail.toggleLibrary(host, "trackId", track.id, !host.library().inLibrary(track.id));
+            }
+        }));
         items.add(new Dialogs.Item(R.drawable.ic_plus, "Ajouter à une playlist", false, new Runnable() {
             @Override
             public void run() {

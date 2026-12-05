@@ -200,31 +200,37 @@ export function libraryView(params) {
     const sorter = SORTS[state.tab].find((option) => option.value === state.sort) || SORTS[state.tab][0];
 
     if (state.tab === 'albums') {
-      const albums = Lib.allAlbums()
+      const albums = Lib.libraryAlbums()
         .filter((album) => !state.q || match(album.title) || match(album.artist))
         .sort(sorter.compare);
       results.replaceChildren(albums.length
         ? el('div', { class: 'grid' }, ...albums.map((album) => albumCard(album)))
-        : emptyState({ iconName: 'album', title: 'Aucun album', text: 'Aucun album ne correspond à ce filtre.' }));
+        : Lib.libraryAlbums().length
+          ? emptyState({ iconName: 'album', title: 'Aucun album', text: 'Aucun album ne correspond à ce filtre.' })
+          : emptyState({ iconName: 'album', title: 'Bibliothèque vide', text: 'Ajoute des albums, des titres ou des artistes depuis la recherche pour les retrouver ici.' }));
       return;
     }
 
     if (state.tab === 'tracks') {
-      const tracks = Lib.allTracks()
+      const tracks = Lib.libraryTracks()
         .filter((track) => !state.q || match(track.title) || match(track.artist) || match(track.album))
         .sort(sorter.compare);
       results.replaceChildren(tracks.length
         ? trackList(tracks, { label: 'Ma musique' })
-        : emptyState({ iconName: 'music', title: 'Aucun titre', text: 'Aucun titre ne correspond à ce filtre.' }));
+        : Lib.libraryTracks().length
+          ? emptyState({ iconName: 'music', title: 'Aucun titre', text: 'Aucun titre ne correspond à ce filtre.' })
+          : emptyState({ iconName: 'music', title: 'Bibliothèque vide', text: 'Ajoute des albums, des titres ou des artistes depuis la recherche pour les retrouver ici.' }));
       return;
     }
 
-    const artists = Lib.allArtists()
+    const artists = Lib.libraryArtists()
       .filter((artist) => !state.q || match(artist.name))
       .sort(sorter.compare);
     results.replaceChildren(artists.length
       ? el('div', { class: 'grid' }, ...artists.map((artist) => artistCard(artist)))
-      : emptyState({ iconName: 'artist', title: 'Aucun artiste', text: 'Aucun artiste ne correspond à ce filtre.' }));
+      : Lib.libraryArtists().length
+        ? emptyState({ iconName: 'artist', title: 'Aucun artiste', text: 'Aucun artiste ne correspond à ce filtre.' })
+        : emptyState({ iconName: 'artist', title: 'Bibliothèque vide', text: 'Ajoute des albums, des titres ou des artistes depuis la recherche pour les retrouver ici.' }));
   };
 
   searchInput.addEventListener('input', debounce(() => {
@@ -243,8 +249,8 @@ export function libraryView(params) {
   fillSort();
   renderResults();
 
-  const total = plural(Lib.allTracks().length, 'titre');
-  const albumCount = plural(Lib.allAlbums().length, 'album');
+  const total = plural(Lib.libraryTracks().length, 'titre');
+  const albumCount = plural(Lib.libraryAlbums().length, 'album');
 
   return el('div', { class: 'page' },
     el('header', { class: 'page-intro' },
@@ -392,6 +398,13 @@ export function albumView(id) {
       actions: [
         playButton(tracks, album.title),
         secondaryButton('Aléatoire', 'shuffle', () => playAll(tracks, album.title, { shuffle: true })),
+        secondaryButton(Lib.libraryAlbums().some((item) => item.id === album.id)
+          ? 'Retirer de ma bibliothèque' : 'Ajouter à ma bibliothèque', 'plus', async () => {
+          const inside = Lib.libraryAlbums().some((item) => item.id === album.id);
+          await Lib.setLibrary({ albumId: album.id }, !inside);
+          toast(!inside ? 'Album ajouté à ta bibliothèque' : 'Album retiré de ta bibliothèque');
+          window.dispatchEvent(new Event('oh:refresh'));
+        }),
         secondaryButton('Ajouter à la file', 'queue', () => {
           player.enqueue(tracks.map((track) => track.id));
           toast(plural(tracks.length, 'titre ajouté', 'titres ajoutés'));
@@ -420,6 +433,13 @@ export function artistView(id) {
       actions: [
         playButton(tracks, artist.name),
         secondaryButton('Aléatoire', 'shuffle', () => playAll(tracks, artist.name, { shuffle: true })),
+        secondaryButton(Lib.libraryArtists().some((item) => item.id === artist.id)
+          ? 'Retirer de ma bibliothèque' : 'Ajouter à ma bibliothèque', 'plus', async () => {
+          const inside = Lib.libraryArtists().some((item) => item.id === artist.id);
+          await Lib.setLibrary({ artistId: artist.id }, !inside);
+          toast(!inside ? 'Artiste ajouté à ta bibliothèque' : 'Artiste retiré de ta bibliothèque');
+          window.dispatchEvent(new Event('oh:refresh'));
+        }),
       ],
     }),
     tracks.length

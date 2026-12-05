@@ -170,6 +170,16 @@ export function openTrackMenu(anchor, track, options = {}) {
         refresh();
       },
     },
+    {
+      label: Lib.inLibrary(track.id) ? 'Retirer de ma bibliothèque' : 'Ajouter à ma bibliothèque',
+      icon: Lib.inLibrary(track.id) ? 'check' : 'plus',
+      onClick: async () => {
+        const inside = Lib.inLibrary(track.id);
+        await Lib.setLibrary({ trackId: track.id }, !inside);
+        toast(!inside ? 'Ajouté à ta bibliothèque' : 'Retiré de ta bibliothèque');
+        window.dispatchEvent(new Event('oh:refresh'));
+      },
+    },
     { label: 'Lire ensuite', icon: 'queue', onClick: () => { player.enqueue([track.id], true); toast('Sera lu juste après'); } },
     { label: 'Ajouter à la file', icon: 'queue', onClick: () => { player.enqueue([track.id]); toast('Ajouté à la file'); } },
     { label: 'Paroles', icon: 'lyrics', onClick: () => openLyrics(track) },

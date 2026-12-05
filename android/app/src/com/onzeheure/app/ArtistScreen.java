@@ -49,7 +49,8 @@ final class ArtistScreen implements MainActivity.Screen {
                 Detail.meta(Ui.plural(albums.size(), "album", "albums"),
                         Ui.plural(tracks.size(), "titre", "titres")),
                 Detail.playButton(host, tracks, artist.name),
-                Detail.shuffleButton(host, tracks, artist.name)));
+                Detail.shuffleButton(host, tracks, artist.name),
+                libraryButton(host, artist)));
 
         if (!tracks.isEmpty()) {
             page.addView(Ui.sectionHeader(host, "Titres", null, null));
@@ -66,5 +67,16 @@ final class ArtistScreen implements MainActivity.Screen {
             page.addView(grid);
         }
         return scroll;
+    }
+
+    private View libraryButton(final MainActivity host, final Library.Artist artist) {
+        boolean inside = host.library().artistInLibrary(artist);
+        return Ui.secondaryButton(host, inside ? "Retirer de ma bibliothèque" : "Ajouter à ma bibliothèque",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Detail.toggleLibrary(host, "artistId", artist.id, !host.library().artistInLibrary(artist));
+                    }
+                });
     }
 }

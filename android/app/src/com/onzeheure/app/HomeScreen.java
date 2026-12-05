@@ -47,8 +47,8 @@ final class HomeScreen implements MainActivity.Screen {
         TextView name = Ui.title(host, shortName());
         name.setPadding(0, Ui.dp(host, 2), 0, 0);
         page.addView(name);
-        page.addView(Ui.text(host, Ui.plural(library.tracks.size(), "titre", "titres")
-                + " · " + Ui.plural(library.albums.size(), "album", "albums")
+        page.addView(Ui.text(host, Ui.plural(library.libraryTracks().size(), "titre", "titres")
+                + " · " + Ui.plural(library.libraryAlbums().size(), "album", "albums")
                 + " dans la bibliothèque", 12.5f, Ui.MUTED, false));
         page.addView(Ui.spacer(host, 18));
 

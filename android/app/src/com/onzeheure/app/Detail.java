@@ -97,4 +97,30 @@ final class Detail {
             }
         });
     }
+
+    /** Ajoute ou retire un élément de la bibliothèque du compte, puis la recharge. */
+    static void toggleLibrary(final MainActivity host, final String key, final String id, final boolean add) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Api.librarySet(key, id, add);
+                    host.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Ui.toast(host, add ? "Ajouté à ta bibliothèque" : "Retiré de ta bibliothèque");
+                            host.reloadLibrary();
+                        }
+                    });
+                } catch (final Exception failure) {
+                    host.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Ui.toast(host, failure.getMessage() == null ? "Action impossible" : failure.getMessage());
+                        }
+                    });
+                }
+            }
+        }, "library-toggle").start();
+    }
 }

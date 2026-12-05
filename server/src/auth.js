@@ -148,6 +148,20 @@ export class Auth {
     return this.data.users.find((candidate) => candidate.username.toLowerCase() === needle) || null;
   }
 
+  /** Titres choisis par le compte pour sa bibliothèque (vide par défaut). */
+  async setLibrary(userId, ids) {
+    const user = this.user(userId);
+    if (!user) return [];
+    const clean = [];
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id === 'string' && id && !clean.includes(id)) clean.push(id);
+    }
+    user.library = clean;
+    user.updatedAt = now();
+    await this.save();
+    return clean;
+  }
+
   publicUser(user) {
     if (!user) return null;
     const state = accountState(user);
@@ -196,6 +210,7 @@ export class Auth {
       suspendedUntil: null,
       password: hashPassword(password),
       totp: { enabled: false, secret: null, pending: null, lastStep: null },
+      library: [],
       createdAt: now(),
       lastLoginAt: null,
       updatedAt: now(),
