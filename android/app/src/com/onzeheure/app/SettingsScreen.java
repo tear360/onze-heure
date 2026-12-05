@@ -24,11 +24,14 @@ import org.json.JSONObject;
 final class SettingsScreen implements MainActivity.Screen {
 
     private static final int PICK_AVATAR = 4310;
+    private static final String[] TAB_LABELS = {"Profil", "Sécurité", "Application"};
 
     private final MainActivity host;
     private LinearLayout page;
     private JSONObject user;
     private String error;
+    private int tab;
+    private final TextView[] tabButtons = new TextView[TAB_LABELS.length];
 
     SettingsScreen(MainActivity host) {
         this.host = host;
@@ -75,7 +78,7 @@ final class SettingsScreen implements MainActivity.Screen {
         if (page == null) return;
         page.removeAllViews();
         page.addView(Ui.title(host, "Paramètres"));
-        page.addView(Ui.spacer(host, 16));
+        page.addView(Ui.spacer(host, 14));
 
         if (user == null) {
             page.addView(Ui.empty(host, R.drawable.ic_alert, "Compte indisponible",
@@ -83,15 +86,56 @@ final class SettingsScreen implements MainActivity.Screen {
             return;
         }
 
-        page.addView(profileSection());
+        page.addView(tabBar());
         page.addView(Ui.spacer(host, 14));
-        page.addView(securitySection());
-        page.addView(Ui.spacer(host, 14));
-        if ("admin".equals(user.optString("role"))) {
-            page.addView(adminSection());
-            page.addView(Ui.spacer(host, 14));
+
+        if (tab == 1) {
+            page.addView(securitySection());
+        } else if (tab == 2) {
+            page.addView(appSection());
+        } else {
+            page.addView(profileSection());
+            if ("admin".equals(user.optString("role"))) {
+                page.addView(Ui.spacer(host, 14));
+                page.addView(adminSection());
+            }
         }
-        page.addView(appSection());
+    }
+
+    /** Onglets de la page compte : profil, sécurité (mot de passe + 2FA), application. */
+    private View tabBar() {
+        LinearLayout bar = Ui.horizontal(host);
+        bar.setBackground(Ui.shape(Ui.SURFACE, 999, host));
+        bar.setPadding(Ui.dp(host, 3), Ui.dp(host, 3), Ui.dp(host, 3), Ui.dp(host, 3));
+
+        for (int i = 0; i < TAB_LABELS.length; i++) {
+            final int index = i;
+            TextView button = Ui.text(host, TAB_LABELS[i], 13, Ui.MUTED, true);
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8));
+            button.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (tab == index) return;
+                    tab = index;
+                    render();
+                }
+            });
+            bar.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabButtons[i] = button;
+        }
+        updateTabs();
+        return bar;
+    }
+
+    private void updateTabs() {
+        for (int i = 0; i < tabButtons.length; i++) {
+            TextView button = tabButtons[i];
+            if (button == null) continue;
+            boolean active = i == tab;
+            button.setTextColor(active ? Ui.TEXT : Ui.MUTED);
+            button.setBackground(active ? Ui.shape(Ui.RAISED, 999, host) : null);
+        }
     }
 
     private LinearLayout panel(String titleValue) {
