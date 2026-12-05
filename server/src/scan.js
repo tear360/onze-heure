@@ -318,7 +318,8 @@ export function buildCollections(list, { musicDirs = [], extracted = 0 } = {}) {
       .split(/[,;/]/)
       .map((g) => clean(g))
       .filter(Boolean);
-    for (const genre of genreKeys.length ? genreKeys : ['Sans genre']) {
+    // Les titres sans tag de genre ne créent pas de genre « Sans genre ».
+    for (const genre of genreKeys) {
       const key = fold(genre);
       if (!genreMap.has(key)) genreMap.set(key, { name: genre, count: 0, trackIds: [] });
       const entry = genreMap.get(key);
