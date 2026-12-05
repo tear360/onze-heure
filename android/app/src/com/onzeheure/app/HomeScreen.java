@@ -71,13 +71,7 @@ final class HomeScreen implements MainActivity.Screen {
         page.addView(Ui.spacer(host, 24));
 
         List<Store.Playlist> playlists = Store.playlists();
-        page.addView(Ui.sectionHeader(host, "Playlists", playlists.isEmpty() ? null : "Tout voir",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        host.selectTab(3);
-                    }
-                }));
+        page.addView(Ui.sectionHeader(host, "Playlists", null, null));
         page.addView(Ui.spacer(host, 6));
         if (playlists.isEmpty()) {
             LinearLayout hint = Ui.vertical(host);
@@ -95,7 +89,7 @@ final class HomeScreen implements MainActivity.Screen {
             hint.addView(create, params);
             page.addView(hint);
         } else {
-            for (Store.Playlist playlist : playlists.subList(0, Math.min(4, playlists.size()))) {
+            for (Store.Playlist playlist : playlists) {
                 page.addView(Cards.playlistRow(host, playlist));
             }
         }

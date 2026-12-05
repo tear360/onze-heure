@@ -38,14 +38,13 @@ public class MainActivity extends Activity implements Player.Listener {
     static final int TAB_HOME = 0;
     static final int TAB_SEARCH = 1;
     static final int TAB_LIBRARY = 2;
-    static final int TAB_PLAYLISTS = 3;
-    static final int TAB_ACCOUNT = 4;
+    static final int TAB_ACCOUNT = 3;
 
     private static final int[] TAB_ICONS = {
             R.drawable.ic_home, R.drawable.ic_search, R.drawable.ic_library,
-            R.drawable.ic_queue, R.drawable.ic_user,
+            R.drawable.ic_user,
     };
-    private static final String[] TAB_LABELS = {"Accueil", "Recherche", "Ma musique", "Playlists", "Compte"};
+    private static final String[] TAB_LABELS = {"Accueil", "Recherche", "Ma musique", "Compte"};
 
     private final List<Screen> stack = new ArrayList<Screen>();
 
@@ -252,8 +251,6 @@ public class MainActivity extends Activity implements Player.Listener {
                 return new SearchScreen(this);
             case TAB_LIBRARY:
                 return new LibraryScreen(this);
-            case TAB_PLAYLISTS:
-                return new PlaylistsScreen(this);
             case TAB_ACCOUNT:
                 settingsScreen = new SettingsScreen(this);
                 return settingsScreen;
@@ -448,8 +445,7 @@ public class MainActivity extends Activity implements Player.Listener {
                         if (name.isEmpty()) return;
                         Store.createPlaylist(name);
                         Ui.toast(MainActivity.this, "Playlist créée");
-                        if (tab == TAB_PLAYLISTS) render();
-                        else selectTab(TAB_PLAYLISTS);
+                        render();
                     }
                 })
                 .show();
