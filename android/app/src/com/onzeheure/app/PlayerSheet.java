@@ -277,12 +277,13 @@ final class PlayerSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 380)));
 
         List<String> queue = player.queue();
+        List<Integer> order = player.playOrder();
         if (queue.isEmpty()) {
             list.addView(Ui.text(host, "La file est vide.", 13, Ui.MUTED, false));
         }
-        for (int i = 0; i < queue.size(); i++) {
-            final int index = i;
-            Library.Track track = host.library().track(queue.get(i));
+        for (int i = 0; i < order.size(); i++) {
+            final int index = order.get(i);
+            Library.Track track = host.library().track(queue.get(index));
             if (track == null) continue;
 
             LinearLayout row = Ui.horizontal(host);

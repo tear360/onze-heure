@@ -45,6 +45,7 @@ final class Player {
     private boolean loading;
     private boolean playWhenReady = true;
     private boolean shuffle;
+    private List<Integer> shuffleOrder;
     private int repeat = REPEAT_OFF;
     private int durationMs;
     private boolean error;
@@ -150,7 +151,45 @@ final class Player {
 
     void setShuffle(boolean value) {
         shuffle = value;
+        shuffleOrder = null;
         notifyState();
+    }
+
+    /** Indices des titres dans l'ordre de lecture (file d'attente). */
+    List<Integer> playOrder() {
+        List<Integer> plain = new ArrayList<Integer>();
+        for (int i = 0; i < queue.size(); i++) plain.add(i);
+        if (!(shuffle && queue.size() > 1)) return plain;
+        return new ArrayList<Integer>(playOrderIndices());
+    }
+
+    private List<Integer> playOrderIndices() {
+        if (shuffleOrder == null || shuffleOrder.size() != queue.size()) return buildShuffleOrder(true);
+        return shuffleOrder;
+    }
+
+    /**
+     * Tire un ordre de lecture : chaque titre une fois par tour, le titre en cours
+     * en premier (sauf nouveau tour, pour ne pas le rejouer tout de suite).
+     */
+    private List<Integer> buildShuffleOrder(boolean currentFirst) {
+        List<Integer> order = new ArrayList<Integer>();
+        for (int i = 0; i < queue.size(); i++) order.add(i);
+        Collections.shuffle(order);
+        if (position >= 0 && position < order.size()) {
+            int at = order.indexOf(position);
+            if (at > 0) {
+                order.remove(at);
+                order.add(0, position);
+            }
+            if (!currentFirst && order.size() > 1) {
+                int swap = 1 + (int) (Math.random() * (order.size() - 1));
+                order.set(0, order.get(swap));
+                order.set(swap, position);
+            }
+        }
+        shuffleOrder = order;
+        return order;
     }
 
     void cycleRepeat() {
@@ -169,6 +208,7 @@ final class Player {
 
         queue.clear();
         queue.addAll(clean);
+        shuffleOrder = null;
         queueLabel = label == null ? "" : label;
         position = Math.max(0, Math.min(startIndex, queue.size() - 1));
         playWhenReady = true;
@@ -202,6 +242,7 @@ final class Player {
         }
         if (playNext) queue.addAll(position + 1, clean);
         else queue.addAll(clean);
+        shuffleOrder = null;
         notifyState();
     }
 
@@ -209,6 +250,7 @@ final class Player {
         if (index < 0 || index >= queue.size()) return;
         boolean wasCurrent = index == position;
         queue.remove(index);
+        shuffleOrder = null;
         if (index < position) {
             position -= 1;
         } else if (wasCurrent) {
@@ -341,18 +383,32 @@ final class Player {
         }
         int nextIndex;
         if (shuffle && queue.size() > 1) {
-            do {
-                nextIndex = (int) (Math.random() * queue.size());
-            } while (nextIndex == position);
+            List<Integer> order = playOrderIndices();
+            int at = order.indexOf(position);
+            if (at < 0) {
+                order = buildShuffleOrder(true);
+                at = order.indexOf(position);
+            }
+            if (at >= order.size() - 1) {
+                if (repeat == REPEAT_ALL) {
+                    nextIndex = buildShuffleOrder(false).get(0);
+                } else {
+                    pause();
+                    if (mediaPlayer != null) mediaPlayer.seekTo(0);
+                    return;
+                }
+            } else {
+                nextIndex = order.get(at + 1);
+            }
         } else {
             nextIndex = position + 1;
-        }
-        if (nextIndex >= queue.size()) {
-            if (repeat == REPEAT_ALL) nextIndex = 0;
-            else {
-                pause();
-                if (mediaPlayer != null) mediaPlayer.seekTo(0);
-                return;
+            if (nextIndex >= queue.size()) {
+                if (repeat == REPEAT_ALL) nextIndex = 0;
+                else {
+                    pause();
+                    if (mediaPlayer != null) mediaPlayer.seekTo(0);
+                    return;
+                }
             }
         }
         position = nextIndex;
@@ -366,8 +422,16 @@ final class Player {
             notifyProgress();
             return;
         }
-        int previousIndex = position - 1;
-        if (previousIndex < 0) previousIndex = repeat == REPEAT_ALL ? queue.size() - 1 : 0;
+        int previousIndex;
+        if (shuffle && queue.size() > 1) {
+            List<Integer> order = playOrderIndices();
+            int at = order.indexOf(position);
+            if (at <= 0) previousIndex = repeat == REPEAT_ALL ? order.get(order.size() - 1) : position;
+            else previousIndex = order.get(at - 1);
+        } else {
+            previousIndex = position - 1;
+            if (previousIndex < 0) previousIndex = repeat == REPEAT_ALL ? queue.size() - 1 : 0;
+        }
         position = previousIndex;
         loadCurrent(true);
     }

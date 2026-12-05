@@ -10,6 +10,7 @@ class Player {
     this.context = '';
     this.handlers = new Map();
     this.failed = new Set();
+    this.shuffleOrder = null;
 
     audio.preload = 'metadata';
     audio.volume = store.state.muted ? 0 : store.state.volume;
@@ -72,6 +73,7 @@ class Player {
     const sameQueue = ids.length === this.queue.length && ids.every((id, i) => id === this.queue[i]);
     this.queue = ids;
     this.context = context;
+    this.shuffleOrder = null;
 
     if (!sameQueue || this.pos < 0) {
       this.pos = Math.min(Math.max(0, startIndex), ids.length - 1);
@@ -123,6 +125,55 @@ class Player {
     else this.pause();
   }
 
+  /* -------------------------------------------------------------- aléatoire -- */
+
+  /** L'aléatoire est actif et il y a de quoi choisir. */
+  shuffleActive() {
+    return Boolean(store.state.shuffle) && this.queue.length > 1;
+  }
+
+  /** Oublie l'ordre tiré (file modifiée ou aléatoire activé/désactivé). */
+  resetShuffle() {
+    this.shuffleOrder = null;
+  }
+
+  /**
+   * Tire un ordre de lecture : chaque titre une fois par tour, le titre en cours
+   * en premier (sauf nouveau tour, pour ne pas le rejouer tout de suite).
+   */
+  buildShuffle(currentFirst = true) {
+    const order = this.queue.map((_, index) => index);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    if (this.pos >= 0) {
+      const at = order.indexOf(this.pos);
+      if (at > 0) {
+        order.splice(at, 1);
+        order.unshift(this.pos);
+      }
+      if (!currentFirst && order.length > 1) {
+        const swap = 1 + Math.floor(Math.random() * (order.length - 1));
+        order[0] = order[swap];
+        order[swap] = this.pos;
+      }
+    }
+    this.shuffleOrder = order;
+    return order;
+  }
+
+  currentShuffle() {
+    if (this.shuffleOrder && this.shuffleOrder.length === this.queue.length) return this.shuffleOrder;
+    return this.buildShuffle();
+  }
+
+  /** Indices des titres dans l'ordre où ils seront lus (file d'attente). */
+  get playOrder() {
+    if (!this.shuffleActive()) return this.queue.map((_, index) => index);
+    return this.currentShuffle().slice();
+  }
+
   next(auto = false) {
     if (!this.queue.length) return;
 
@@ -132,25 +183,37 @@ class Player {
       return;
     }
 
+    const stopAtEnd = () => {
+      audio.pause();
+      audio.currentTime = 0;
+      this.emit('change');
+      this.emit('state');
+    };
+
     let nextPos;
-    if (store.state.shuffle && this.queue.length > 1) {
-      do {
-        nextPos = Math.floor(Math.random() * this.queue.length);
-      } while (nextPos === this.pos);
+    if (this.shuffleActive()) {
+      const order = this.currentShuffle();
+      const at = order.indexOf(this.pos);
+      if (at >= order.length - 1) {
+        if (store.state.repeat === 'all') {
+          nextPos = this.buildShuffle(false)[0];
+        } else {
+          stopAtEnd();
+          return;
+        }
+      } else {
+        nextPos = order[at + 1];
+      }
     } else {
       nextPos = this.pos + 1;
-    }
-
-    if (nextPos >= this.queue.length) {
-      if (store.state.repeat === 'all') {
-        nextPos = 0;
-      } else {
-        audio.pause();
-        audio.currentTime = 0;
-        this.pos = this.queue.length - 1;
-        this.emit('change');
-        this.emit('state');
-        return;
+      if (nextPos >= this.queue.length) {
+        if (store.state.repeat === 'all') {
+          nextPos = 0;
+        } else {
+          this.pos = this.queue.length - 1;
+          stopAtEnd();
+          return;
+        }
       }
     }
 
@@ -165,8 +228,16 @@ class Player {
       audio.currentTime = 0;
       return;
     }
-    let prevPos = this.pos - 1;
-    if (prevPos < 0) prevPos = store.state.repeat === 'all' ? this.queue.length - 1 : 0;
+    let prevPos;
+    if (this.shuffleActive()) {
+      const order = this.currentShuffle();
+      const at = order.indexOf(this.pos);
+      if (at <= 0) prevPos = store.state.repeat === 'all' ? order[order.length - 1] : this.pos;
+      else prevPos = order[at - 1];
+    } else {
+      prevPos = this.pos - 1;
+      if (prevPos < 0) prevPos = store.state.repeat === 'all' ? this.queue.length - 1 : 0;
+    }
     this.pos = prevPos;
     this.load(true, true);
     this.emit('queue');
@@ -221,6 +292,7 @@ class Player {
     if (index < 0 || index >= this.queue.length) return;
     const wasCurrent = index === this.pos;
     this.queue.splice(index, 1);
+    this.shuffleOrder = null;
     if (index < this.pos) this.pos -= 1;
     else if (wasCurrent) {
       this.pos = Math.min(this.pos, this.queue.length - 1);
@@ -238,6 +310,7 @@ class Player {
   enqueue(trackIds, playNext = false) {
     const ids = [].concat(trackIds).filter((id) => Lib.track(id));
     if (!ids.length) return 0;
+    this.shuffleOrder = null;
     if (playNext && this.pos >= 0) {
       this.queue.splice(this.pos + 1, 0, ...ids);
     } else {

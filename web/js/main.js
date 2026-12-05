@@ -305,7 +305,8 @@ function renderQueue() {
     dom.queueBody.append(el('p', { class: 'side-hint', text: 'La file est vide.' }));
     return;
   }
-  player.queue.forEach((trackId, index) => {
+  player.playOrder.forEach((index) => {
+    const trackId = player.queue[index];
     const track = Lib.track(trackId);
     if (!track) return;
     dom.queueBody.append(el('div', {
@@ -452,6 +453,7 @@ function bindEvents() {
 
   dom.shuffleBtn.addEventListener('click', () => {
     store.setShuffle(!store.state.shuffle);
+    player.resetShuffle();
     toast(store.state.shuffle ? 'Lecture aléatoire activée' : 'Lecture aléatoire désactivée');
   });
 
