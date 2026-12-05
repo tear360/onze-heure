@@ -90,7 +90,6 @@ export function homeView() {
   if (!tracks.length) return libraryEmpty();
 
   const albums = Lib.allAlbums();
-  const newest = [...albums].sort((a, b) => b.addedAt - a.addedAt).slice(0, 6);
   const recent = store.state.recent.map((id) => Lib.track(id)).filter(Boolean).slice(0, 6);
   const playlists = store.state.playlists.slice(0, 6);
   const firstName = (session.user?.name || '').split(' ')[0];
@@ -108,9 +107,6 @@ export function homeView() {
       ? sectionEntry('Reprendre l’écoute', {}, el('div', { class: 'rail' },
         ...recent.map((track) => trackCard(track, recent))))
       : null,
-
-    sectionEntry('Ajoutés récemment', { href: '#/library', linkLabel: 'Tout voir' },
-      el('div', { class: 'grid' }, ...newest.map((album) => albumCard(album)))),
 
     albums.length > 6
       ? sectionEntry('Albums', { sub: plural(albums.length, 'album'), href: '#/library', linkLabel: 'Ma musique' },

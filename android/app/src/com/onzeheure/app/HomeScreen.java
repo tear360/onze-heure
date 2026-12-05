@@ -67,21 +67,6 @@ final class HomeScreen implements MainActivity.Screen {
             page.addView(Ui.spacer(host, 22));
         }
 
-        List<Library.Album> newest = library.sortedAlbums("recent");
-        if (!newest.isEmpty()) {
-            page.addView(Ui.sectionHeader(host, "Ajoutés récemment", "Tout voir", new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    host.openLibraryAlbums();
-                }
-            }));
-            page.addView(Ui.spacer(host, 10));
-            LinearLayout grid = Ui.vertical(host);
-            Cards.albumGrid(host, grid, newest.subList(0, Math.min(6, newest.size())));
-            page.addView(grid);
-            page.addView(Ui.spacer(host, 14));
-        }
-
         page.addView(likedCard());
         page.addView(Ui.spacer(host, 24));
 
