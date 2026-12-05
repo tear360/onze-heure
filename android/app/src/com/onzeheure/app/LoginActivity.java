@@ -28,7 +28,6 @@ public class LoginActivity extends Activity {
     private EditText username;
     private EditText password;
     private EditText code;
-    private EditText server;
     private LinearLayout codeBox;
     private TextView error;
     private TextView submit;
@@ -137,20 +136,11 @@ public class LoginActivity extends Activity {
         submitParams.topMargin = Ui.dp(this, 18);
         page.addView(submit, submitParams);
 
-        server = Ui.edit(this, "Serveur (https://music.chorizo.dpdns.org)");
-        server.setText(Api.base());
-        server.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        server.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        LinearLayout.LayoutParams serverParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        serverParams.topMargin = Ui.dp(this, 22);
-        page.addView(server, serverParams);
-
         TextView hint = Ui.text(this,
-                "Les comptes sont créés par l’administrateur. Le serveur n’est utile que si tu héberges ta propre instance.",
+                "Les comptes sont créés par l’administrateur.",
                 11, Ui.FAINT, false);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(this, 10), 0, 0);
+        hint.setPadding(0, Ui.dp(this, 22), 0, 0);
         page.addView(hint);
 
         return scroll;
@@ -167,7 +157,6 @@ public class LoginActivity extends Activity {
         final String user = Ui.textOf(username);
         final String pass = password.getText() == null ? "" : password.getText().toString();
         final String otp = code.getText() == null ? "" : code.getText().toString().trim();
-        final String url = Ui.textOf(server);
 
         if (user.isEmpty() || pass.isEmpty()) {
             showError("Renseigne ton identifiant et ton mot de passe.");
@@ -177,15 +166,6 @@ public class LoginActivity extends Activity {
             showError("Saisis le code à 6 chiffres de ton application d’authentification.");
             return;
         }
-        if (!url.isEmpty()) {
-            String normalized = url.replaceAll("/+$", "");
-            if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
-                showError("L’adresse du serveur doit commencer par http:// ou https://.");
-                return;
-            }
-            Api.setBase(normalized);
-        }
-
         setBusy(true);
         new Thread(new Runnable() {
             @Override

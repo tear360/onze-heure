@@ -517,12 +517,4 @@ final class Api {
     static void refreshBase() {
         if (!PRIMARY.equals(base)) rememberBase(PRIMARY);
     }
-
-    /** Adresse de serveur choisie sur l'écran de connexion. */
-    static void setBase(String value) {
-        if (value == null) return;
-        String clean = value.trim().replaceAll("/+$", "");
-        if (clean.isEmpty()) return;
-        rememberBase(clean);
-    }
 }
