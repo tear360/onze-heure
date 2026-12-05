@@ -2,6 +2,7 @@ package com.onzeheure.app;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -59,7 +60,8 @@ final class AdminScreen implements MainActivity.Screen {
     private boolean usersLoaded;
     private String filter = "";
     private String error;
-    private Uri pendingUri;
+    private final List<Uri> pendingUris = new ArrayList<Uri>();
+    private TextView progressLabel;
 
     AdminScreen(MainActivity host) {
         this.host = host;
@@ -132,7 +134,7 @@ final class AdminScreen implements MainActivity.Screen {
     /* ------------------------------------------------------------------ titres -- */
 
     private void tracksTab() {
-        content.addView(Ui.primaryButton(host, "Importer un titre", new View.OnClickListener() {
+        content.addView(Ui.primaryButton(host, "Importer des titres", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pickAudio();
@@ -745,7 +747,7 @@ final class AdminScreen implements MainActivity.Screen {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("audio/*");
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             host.startActivityForResult(intent, REQ_PICK_AUDIO);
         } catch (Exception failure) {
@@ -755,17 +757,33 @@ final class AdminScreen implements MainActivity.Screen {
 
     boolean onResult(int requestCode, int resultCode, Intent data) {
         if (requestCode != REQ_PICK_AUDIO) return false;
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return true;
-        pendingUri = data.getData();
-        askImportDetails(pendingUri);
+        if (resultCode != Activity.RESULT_OK || data == null) return true;
+        List<Uri> picked = new ArrayList<Uri>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) picked.add(uri);
+            }
+        }
+        if (picked.isEmpty() && data.getData() != null) picked.add(data.getData());
+        if (picked.isEmpty()) return true;
+        pendingUris.clear();
+        pendingUris.addAll(picked);
+        askImportDetails(picked);
         return true;
     }
 
-    private void askImportDetails(final Uri uri) {
+    private void askImportDetails(final List<Uri> uris) {
         LinearLayout card = Dialogs.card(host);
-        card.addView(Ui.text(host, "Importer un titre", 16, Ui.TEXT, true));
+        int count = uris.size();
+        card.addView(Ui.text(host, count > 1 ? "Importer " + count + " titres" : "Importer un titre",
+                16, Ui.TEXT, true));
         card.addView(Ui.spacer(host, 6));
-        card.addView(Ui.text(host, displayName(uri), 12, Ui.FAINT, false));
+        card.addView(Ui.text(host, count > 1
+                        ? count + " fichiers sélectionnés"
+                        : displayName(uris.get(0)),
+                12, Ui.FAINT, false));
         card.addView(Ui.spacer(host, 12));
 
         final EditText album = Ui.edit(host, "Album (optionnel)");
@@ -774,7 +792,7 @@ final class AdminScreen implements MainActivity.Screen {
         card.addView(Ui.spacer(host, 8));
         card.addView(artist);
         card.addView(Ui.spacer(host, 6));
-        card.addView(Ui.text(host, "Sans ces informations, le fichier est rangé dans « Imports » et ses métadonnées sont lues dans le fichier.",
+        card.addView(Ui.text(host, "Ces informations s'appliquent à tous les fichiers sélectionnés. Sans elles, chaque fichier est rangé sans album et ses métadonnées sont lues dans le fichier.",
                 11.5f, Ui.FAINT, false));
 
         final Dialog dialog = Dialogs.base(host, card);
@@ -791,50 +809,76 @@ final class AdminScreen implements MainActivity.Screen {
                 String albumValue = Ui.textOf(album);
                 String artistValue = Ui.textOf(artist);
                 dialog.dismiss();
-                upload(uri, albumValue, artistValue);
+                upload(uris, albumValue, artistValue);
             }
         }), leftMargin());
         card.addView(row);
         dialog.show();
     }
 
-    private void upload(final Uri uri, final String album, final String artist) {
-        final Dialog progress = progressDialog("Import en cours…");
+    private void upload(final List<Uri> uris, final String album, final String artist) {
+        final Dialog progress = progressDialog(uris.size() > 1
+                ? "Import de " + uris.size() + " titres…"
+                : "Import en cours…");
         progress.show();
         inBackground(new Runnable() {
             @Override
             public void run() {
-                InputStream input = null;
-                try {
-                    ContentResolver resolver = host.getContentResolver();
-                    input = resolver.openInputStream(uri);
-                    if (input == null) throw new Exception("Fichier illisible");
-                    Api.adminUpload(input, sizeOf(uri), displayName(uri), album, artist);
-                    host.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            progress.dismiss();
-                            pendingUri = null;
-                            Ui.toast(host, "Titre importé");
-                            loadTracks();
-                            host.reloadLibrary();
+                ContentResolver resolver = host.getContentResolver();
+                int done = 0;
+                String firstFailure = null;
+                for (int i = 0; i < uris.size(); i++) {
+                    final Uri uri = uris.get(i);
+                    final String name = displayName(uri);
+                    final int step = i;
+                    showProgressStep(step + 1, uris.size(), name);
+                    InputStream input = null;
+                    try {
+                        input = resolver.openInputStream(uri);
+                        if (input == null) throw new Exception("Fichier illisible");
+                        Api.adminUpload(input, sizeOf(uri), name, album, artist);
+                        done += 1;
+                    } catch (Exception failure) {
+                        String message = failure.getMessage();
+                        if (firstFailure == null) {
+                            firstFailure = name + (message == null ? "" : " : " + message);
                         }
-                    });
-                } catch (final Exception failure) {
-                    if (input != null) {
-                        try {
-                            input.close();
-                        } catch (Exception ignored) {
-                            // déjà fermé
+                    } finally {
+                        if (input != null) {
+                            try {
+                                input.close();
+                            } catch (Exception ignored) {
+                                // déjà fermé
+                            }
                         }
                     }
-                    host.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            progress.dismiss();
-                            toastError(failure);
+                }
+                final int imported = done;
+                final String failure = firstFailure;
+                host.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        progress.dismiss();
+                        progressLabel = null;
+                        pendingUris.clear();
+                        if (imported > 0) {
+                            Ui.toast(host, imported > 1 ? imported + " titres importés" : "Titre importé");
                         }
-                    });
+                        if (failure != null) Ui.toast(host, failure);
+                        loadTracks();
+                        host.reloadLibrary();
+                    }
+                });
+            }
+        });
+    }
+
+    private void showProgressStep(final int index, final int total, final String name) {
+        host.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (progressLabel != null) {
+                    progressLabel.setText(total > 1 ? index + "/" + total + " · " + name : name);
                 }
             }
         });
@@ -880,6 +924,7 @@ final class AdminScreen implements MainActivity.Screen {
         label.setGravity(Gravity.CENTER);
         label.setPadding(0, Ui.dp(host, 12), 0, Ui.dp(host, 6));
         card.addView(label);
+        progressLabel = label;
         Dialog dialog = Dialogs.base(host, card);
         dialog.setCancelable(false);
         return dialog;
