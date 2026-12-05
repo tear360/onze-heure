@@ -16,7 +16,9 @@ import path from 'node:path';
 
 const USER_AGENT = 'OnzeHeure/1.2 (serveur musical auto-heberge)';
 const TIMEOUT_MS = 9000;
-const RETRY_NOT_FOUND_MS = 7 * 24 * 60 * 60 * 1000;
+// Un échec n'est pas définitif : on retente au bout d'une heure (et à la demande
+// via ?refresh=1) au lieu de bloquer le titre pendant une semaine.
+const RETRY_NOT_FOUND_MS = 60 * 60 * 1000;
 
 function fold(value) {
   return String(value || '')
@@ -333,8 +335,76 @@ export class Enrichment {
     };
   }
 
+  /** Paroles fournies avec le fichier : fichier .lrc/.txt du même nom, ou balise du morceau. */
+  async lyricsFromFile(track) {
+    if (!track || !track.file) return null;
+    const base = String(track.file).replace(/\.[^./\\]+$/, '');
+    for (const suffix of ['.lrc', '.LRC', '.txt']) {
+      let raw;
+      try {
+        raw = await fsp.readFile(`${base}${suffix}`, 'utf8');
+      } catch {
+        continue;
+      }
+      const text = String(raw || '').replace(/\r\n/g, '\n').trim();
+      if (text.length < 10) continue;
+      const synced = /\[\d{1,2}:\d{2}/.test(text) ? text : '';
+      const plain = synced
+        ? text.split('\n').map((line) => line.replace(/^\[[^\]]*\]/g, '').trim()).filter(Boolean).join('\n')
+        : text;
+      if (!plain) continue;
+      return {
+        source: 'fichier',
+        trackName: track.title,
+        artistName: track.artist,
+        albumName: track.album,
+        instrumental: false,
+        plain,
+        synced,
+      };
+    }
+    return null;
+  }
+
   lyricsCacheFile(id) {
     return path.join(this.lyricsDir, `${id}.json`);
+  }
+
+  async writeLyricsCache(id, payload) {
+    try {
+      await fsp.mkdir(this.lyricsDir, { recursive: true });
+      await fsp.writeFile(this.lyricsCacheFile(id), JSON.stringify(payload), 'utf8');
+    } catch (error) {
+      console.warn('[enrich] cache paroles :', error.message);
+    }
+    this.state.lyrics[id] = { at: payload.at, available: payload.available, source: payload.source || null };
+  }
+
+  /** Enregistre des paroles saisies à la main (prioritaires sur la recherche en ligne). */
+  async setLyrics(track, { plain, synced = '' }) {
+    const text = String(plain || '').replace(/\r\n/g, '\n').trim();
+    if (!text) throw new Error('Les paroles ne peuvent pas être vides.');
+    const payload = {
+      available: true,
+      at: Date.now(),
+      source: 'manuel',
+      trackName: track.title,
+      artistName: track.artist,
+      albumName: track.album,
+      instrumental: false,
+      plain: text,
+      synced: String(synced || ''),
+    };
+    await this.writeLyricsCache(track.id, payload);
+    await this.save();
+    return payload;
+  }
+
+  async clearLyrics(track) {
+    await fsp.rm(this.lyricsCacheFile(track.id), { force: true }).catch(() => {});
+    delete this.state.lyrics[track.id];
+    await this.save();
+    return { ok: true };
   }
 
   async readLyricsCache(id) {
@@ -346,20 +416,27 @@ export class Enrichment {
   }
 
   /**
-   * Paroles d'un titre (cache disque, sinon recherche en ligne).
+   * Paroles d'un titre (paroles manuelles, fichier .lrc/.txt, puis recherche en ligne).
    * @returns {Promise<{available: boolean, plain?: string, synced?: string, source?: string, instrumental?: boolean}>}
    */
-  async lyrics(track) {
+  async lyrics(track, { refresh = false } = {}) {
     if (!track) return { available: false, reason: 'track_not_found' };
 
     const cached = await this.readLyricsCache(track.id);
     if (cached) {
-      if (cached.available) return cached;
-      if (Date.now() - (cached.at || 0) < RETRY_NOT_FOUND_MS) return cached;
+      // Les paroles saisies à la main ne sont jamais écrasées par un fournisseur.
+      if (cached.source === 'manuel') return cached;
+      if (!refresh && cached.available) return cached;
+      if (!refresh && Date.now() - (cached.at || 0) < RETRY_NOT_FOUND_MS) return cached;
     }
 
     let result = null;
-    for (const provider of [this.lyricsFromLrclib.bind(this), this.lyricsFromOvh.bind(this)]) {
+    const providers = [
+      this.lyricsFromFile.bind(this),
+      this.lyricsFromLrclib.bind(this),
+      this.lyricsFromOvh.bind(this),
+    ];
+    for (const provider of providers) {
       try {
         result = await provider(track);
       } catch (error) {
@@ -372,14 +449,7 @@ export class Enrichment {
     const payload = result
       ? { available: true, at: Date.now(), ...result }
       : { available: false, at: Date.now() };
-
-    try {
-      await fsp.mkdir(this.lyricsDir, { recursive: true });
-      await fsp.writeFile(this.lyricsCacheFile(track.id), JSON.stringify(payload), 'utf8');
-    } catch (error) {
-      console.warn('[enrich] cache paroles :', error.message);
-    }
-    this.state.lyrics[track.id] = { at: payload.at, available: payload.available };
+    await this.writeLyricsCache(track.id, payload);
     return payload;
   }
 

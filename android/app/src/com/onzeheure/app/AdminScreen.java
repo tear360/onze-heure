@@ -297,6 +297,12 @@ final class AdminScreen implements MainActivity.Screen {
                 editTrack(track);
             }
         }));
+        items.add(new Dialogs.Item(R.drawable.ic_lyrics, "Paroles", false, new Runnable() {
+            @Override
+            public void run() {
+                editLyrics(track);
+            }
+        }));
         items.add(new Dialogs.Item(R.drawable.ic_trash, "Supprimer le titre", true, new Runnable() {
             @Override
             public void run() {
@@ -332,6 +338,102 @@ final class AdminScreen implements MainActivity.Screen {
                         });
                     }
                 });
+    }
+
+    /** Saisie manuelle des paroles, prioritaires sur la recherche automatique. */
+    private void editLyrics(final JSONObject track) {
+        LinearLayout card = Dialogs.card(host);
+        card.addView(Ui.text(host, "Paroles", 16, Ui.TEXT, true));
+        card.addView(Ui.spacer(host, 4));
+        card.addView(Ui.text(host, track.optString("title"), 12.5f, Ui.MUTED, false));
+        card.addView(Ui.spacer(host, 10));
+
+        final EditText input = new EditText(host);
+        input.setHint("Colle les paroles ici");
+        input.setTextColor(Ui.TEXT);
+        input.setHintTextColor(Ui.FAINT);
+        input.setBackground(Ui.shape(Ui.RAISED, 10, host));
+        input.setPadding(Ui.dp(host, 12), Ui.dp(host, 10), Ui.dp(host, 12), Ui.dp(host, 10));
+        input.setMinLines(8);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        card.addView(input);
+        card.addView(Ui.spacer(host, 8));
+
+        final TextView hint = Ui.text(host, "Chargement des paroles actuelles…", 11.5f, Ui.MUTED, false);
+        card.addView(hint);
+
+        final Dialog dialog = Dialogs.base(host, card);
+        LinearLayout row = Ui.horizontal(host);
+        row.setGravity(Gravity.END);
+        row.setPadding(0, Ui.dp(host, 12), 0, 0);
+        row.addView(Ui.ghostButton(host, "Annuler", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        }));
+        row.addView(Ui.primaryButton(host, "Enregistrer", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String plain = input.getText() == null ? "" : input.getText().toString().trim();
+                if (plain.isEmpty()) {
+                    Ui.toast(host, "Les paroles ne peuvent pas être vides");
+                    return;
+                }
+                dialog.dismiss();
+                inBackground(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Api.adminSetLyrics(track.optString("id"), plain);
+                            host.runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    Ui.toast(host, "Paroles enregistrées");
+                                }
+                            });
+                        } catch (Exception failure) {
+                            toastError(failure);
+                        }
+                    }
+                });
+            }
+        }));
+        card.addView(row);
+        dialog.show();
+
+        inBackground(new Runnable() {
+            @Override
+            public void run() {
+                String plain = null;
+                String note = "Aucune parole trouvée automatiquement. Colle-les ici puis enregistre.";
+                try {
+                    JSONObject data = Api.lyrics(track.optString("id"), false);
+                    if (data.optBoolean("available")) {
+                        plain = data.optString("plain", "").trim();
+                        if (!plain.isEmpty()) {
+                            note = "manuel".equals(data.optString("source"))
+                                    ? "Paroles personnalisées : elles sont toujours affichées."
+                                    : "Paroles récupérées automatiquement. Enregistrer les rend définitives.";
+                        } else {
+                            plain = null;
+                        }
+                    }
+                } catch (Exception failure) {
+                    note = failure.getMessage() == null ? "Paroles indisponibles." : failure.getMessage();
+                }
+                final String text = plain;
+                final String message = note;
+                host.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (text != null) input.setText(text);
+                        hint.setText(message);
+                    }
+                });
+            }
+        });
     }
 
     private void editTrack(final JSONObject track) {

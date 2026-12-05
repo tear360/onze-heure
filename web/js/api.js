@@ -81,8 +81,8 @@ export const Lib = {
     }
   },
 
-  async lyrics(trackId) {
-    return apiFetch(`/api/lyrics/${encodeURIComponent(trackId)}`);
+  async lyrics(trackId, refresh = false) {
+    return apiFetch(`/api/lyrics/${encodeURIComponent(trackId)}${refresh ? '?refresh=1' : ''}`);
   },
 
   async findCover(trackId) {

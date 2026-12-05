@@ -1395,9 +1395,77 @@ function adminTracksPanel() {
   );
 }
 
+/** Saisie manuelle des paroles d'un titre (prioritaires sur la recherche automatique). */
+function adminLyricsDialog(track, reload) {
+  const textarea = el('textarea', {
+    class: 'input',
+    rows: '12',
+    placeholder: 'Colle ici les paroles du morceau…',
+    'aria-label': `Paroles de ${track.title}`,
+  });
+  const hint = el('p', { class: 'admin-hint', text: 'Chargement des paroles actuelles…' });
+
+  openModal({
+    title: `Paroles — ${track.title}`,
+    description: track.artist,
+    wide: true,
+    content: el('div', { class: 'modal-form' },
+      el('label', { class: 'field' },
+        el('span', { class: 'field-label', text: 'Paroles' }),
+        textarea,
+      ),
+      hint,
+    ),
+    actions: [
+      { label: 'Fermer', onClick: (done) => done() },
+      {
+        label: 'Enregistrer',
+        variant: 'btn-primary',
+        onClick: async (done) => {
+          if (!textarea.value.trim()) {
+            toast('Les paroles ne peuvent pas être vides', 'error');
+            return;
+          }
+          try {
+            await adminApi.setLyrics(track.id, textarea.value);
+            toast('Paroles enregistrées');
+            done();
+            reload?.();
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+        },
+      },
+    ],
+  });
+
+  Lib.lyrics(track.id)
+    .then((data) => {
+      if (data?.available && data.plain) {
+        textarea.value = data.plain;
+        hint.textContent = data.source === 'manuel'
+          ? 'Paroles personnalisées : elles sont toujours affichées pour ce titre.'
+          : `Paroles récupérées automatiquement (${LYRICS_LABELS[data.source] || 'en ligne'}). Enregistrer les rend définitives.`;
+      } else {
+        hint.textContent = 'Aucune parole trouvée automatiquement. Colle-les ici puis enregistre.';
+      }
+    })
+    .catch(() => {
+      hint.textContent = 'Impossible de charger les paroles actuelles.';
+    });
+}
+
+const LYRICS_LABELS = {
+  fichier: 'fichier .lrc/.txt',
+  lrclib: 'LRCLIB',
+  'lyrics.ovh': 'lyrics.ovh',
+  manuel: 'saisie manuelle',
+};
+
 function adminTrackMenu(anchor, track, reload) {
   openMenu(anchor, [
     { label: 'Modifier le titre', icon: 'pencil', onClick: () => adminTrackDialog(track, reload) },
+    { label: 'Modifier les paroles', icon: 'lyrics', onClick: () => adminLyricsDialog(track, reload) },
     '-',
     {
       label: 'Supprimer le titre',

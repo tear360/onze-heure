@@ -232,54 +232,69 @@ function stripLrc(text) {
 }
 
 /** Affiche les paroles d'un titre, récupérées et mises en cache par le serveur. */
+const LYRICS_SOURCES = {
+  manuel: 'toi (paroles personnalisées)',
+  fichier: 'le fichier du morceau',
+  'lyrics.ovh': 'lyrics.ovh',
+  lrclib: 'LRCLIB',
+};
+
 export function openLyrics(track) {
   const body = el('div', { class: 'lyrics' },
     el('p', { class: 'lyrics-state', text: 'Recherche des paroles…' }));
+
+  const load = (refresh) => {
+    body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Recherche des paroles…' }));
+    Lib.lyrics(track.id, refresh)
+      .then((data) => {
+        if (!data || !data.available) {
+          body.replaceChildren(el('p', {
+            class: 'lyrics-state',
+            text: data?.instrumental
+              ? 'Morceau instrumental : pas de paroles.'
+              : 'Aucune parole trouvée pour ce titre. Réessaie plus tard ou ajoute-les depuis l’administration.',
+          }));
+          return;
+        }
+        if (data.instrumental) {
+          body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Morceau instrumental : pas de paroles.' }));
+          return;
+        }
+        const text = data.plain && data.plain.trim().length
+          ? data.plain.trim()
+          : stripLrc(data.synced);
+        if (!text) {
+          body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Aucune parole trouvée pour ce titre.' }));
+          return;
+        }
+        body.replaceChildren(
+          el('pre', { class: 'lyrics-text', text }),
+          el('p', {
+            class: 'lyrics-credit',
+            text: `Paroles fournies par ${LYRICS_SOURCES[data.source] || 'LRCLIB'}.`,
+          }),
+        );
+      })
+      .catch((error) => {
+        body.replaceChildren(el('p', {
+          class: 'form-error',
+          text: error?.message || 'Paroles indisponibles pour le moment.',
+        }));
+      });
+  };
 
   openModal({
     title: track.title,
     description: `${track.artist}${track.album ? ` · ${track.album}` : ''}`,
     wide: true,
     content: body,
-    actions: [{ label: 'Fermer', onClick: (done) => done() }],
+    actions: [
+      { label: 'Réessayer', onClick: () => load(true) },
+      { label: 'Fermer', variant: 'btn-primary', onClick: (done) => done() },
+    ],
   });
 
-  Lib.lyrics(track.id)
-    .then((data) => {
-      if (!data || !data.available) {
-        body.replaceChildren(el('p', {
-          class: 'lyrics-state',
-          text: data?.instrumental
-            ? 'Morceau instrumental : pas de paroles.'
-            : 'Aucune parole trouvée pour ce titre.',
-        }));
-        return;
-      }
-      if (data.instrumental) {
-        body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Morceau instrumental : pas de paroles.' }));
-        return;
-      }
-      const text = data.plain && data.plain.trim().length
-        ? data.plain.trim()
-        : stripLrc(data.synced);
-      if (!text) {
-        body.replaceChildren(el('p', { class: 'lyrics-state', text: 'Aucune parole trouvée pour ce titre.' }));
-        return;
-      }
-      body.replaceChildren(
-        el('pre', { class: 'lyrics-text', text }),
-        el('p', {
-          class: 'lyrics-credit',
-          text: `Paroles fournies par ${data.source === 'lyrics.ovh' ? 'lyrics.ovh' : 'LRCLIB'}.`,
-        }),
-      );
-    })
-    .catch((error) => {
-      body.replaceChildren(el('p', {
-        class: 'form-error',
-        text: error?.message || 'Paroles indisponibles pour le moment.',
-      }));
-    });
+  load(false);
 }
 
 async function downloadTrack(track) {

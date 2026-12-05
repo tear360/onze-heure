@@ -207,10 +207,19 @@ final class TrackList {
         card.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 320)));
 
+        final TextView retry = Ui.ghostButton(host, "Réessayer", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // remplacé juste après (la boîte de dialogue n'existe pas encore)
+            }
+        });
+        retry.setVisibility(View.GONE);
+
         final Dialog dialog = Dialogs.base(host, card);
         LinearLayout row = Ui.horizontal(host);
         row.setGravity(Gravity.END);
         row.setPadding(0, Ui.dp(host, 12), 0, 0);
+        row.addView(retry);
         row.addView(Ui.ghostButton(host, "Fermer", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -220,13 +229,29 @@ final class TrackList {
         card.addView(row);
         dialog.show();
 
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                loadLyrics(host, track, body, retry, true);
+            }
+        });
+        loadLyrics(host, track, body, retry, false);
+    }
+
+    /** Récupère les paroles côté serveur et remplit la boîte de dialogue. */
+    private static void loadLyrics(final MainActivity host, final Library.Track track,
+                                   final TextView body, final TextView retry, final boolean refresh) {
+        retry.setVisibility(View.GONE);
+        body.setText("Recherche des paroles…");
+        body.setTextColor(Ui.MUTED);
+
         new Thread(new Runnable() {
             @Override
             public void run() {
                 String lyrics = null;
                 String fallback = "Aucune parole trouvée pour ce titre.";
                 try {
-                    JSONObject data = Api.lyrics(track.id);
+                    JSONObject data = Api.lyrics(track.id, refresh);
                     if (data.optBoolean("instrumental")) {
                         fallback = "Morceau instrumental : pas de paroles.";
                     } else {
@@ -254,9 +279,11 @@ final class TrackList {
                         if (text == null) {
                             body.setText(empty);
                             body.setTextColor(Ui.MUTED);
+                            retry.setVisibility(View.VISIBLE);
                         } else {
                             body.setText(text);
                             body.setTextColor(Ui.TEXT);
+                            retry.setVisibility(View.GONE);
                         }
                     }
                 });

@@ -596,8 +596,17 @@ final class Api {
 
     /* --------------------------------------------------------------- paroles -- */
 
-    static JSONObject lyrics(String trackId) throws Failure, IOException {
-        return request("GET", "/api/lyrics/" + encode(trackId), null);
+    static JSONObject lyrics(String trackId, boolean refresh) throws Failure, IOException {
+        return request("GET", "/api/lyrics/" + encode(trackId) + (refresh ? "?refresh=1" : ""), null);
+    }
+
+    /** Enregistre des paroles saisies à la main (administrateurs). */
+    static JSONObject adminSetLyrics(String id, String plain) throws Failure, IOException {
+        return request("POST", "/api/admin/tracks/" + encode(id) + "/lyrics", body("plain", plain));
+    }
+
+    static void adminClearLyrics(String id) throws Failure, IOException {
+        request("DELETE", "/api/admin/tracks/" + encode(id) + "/lyrics", null);
     }
 
     /* ------------------------------------------------------------- pochettes -- */

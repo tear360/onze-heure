@@ -770,6 +770,28 @@ async function handleAdminRoutes(req, res, pathname) {
     return true;
   }
 
+  /* --- paroles (saisie manuelle par un administrateur) --- */
+  const adminLyricsMatch = /^\/api\/admin\/tracks\/([A-Za-z0-9_-]+)\/lyrics$/.exec(pathname);
+  if (adminLyricsMatch) {
+    const track = trackIndex.get(adminLyricsMatch[1]);
+    if (!track) throw new AuthError('Titre introuvable.', 404, 'not_found');
+
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      const plain = String(body.plain || '').trim();
+      if (!plain) throw new AuthError('Les paroles ne peuvent pas être vides.', 400, 'lyrics');
+      const result = await enrichment.setLyrics(track, { plain, synced: body.synced || '' });
+      sendJson(res, 200, { lyrics: result });
+      return true;
+    }
+
+    if (req.method === 'DELETE') {
+      const result = await enrichment.clearLyrics(track);
+      sendJson(res, 200, result);
+      return true;
+    }
+  }
+
   const trackMatch = /^\/api\/admin\/tracks\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (trackMatch) {
     const track = trackIndex.get(trackMatch[1]);
@@ -961,7 +983,8 @@ async function handleApi(req, res, url) {
   if (lyricsMatch && req.method === 'GET') {
     const track = trackIndex.get(lyricsMatch[1]);
     if (!track) throw new AuthError('Titre introuvable.', 404, 'not_found');
-    const result = await enrichment.lyrics(track);
+    const refresh = new URL(req.url || '/', 'http://localhost').searchParams.get('refresh') === '1';
+    const result = await enrichment.lyrics(track, { refresh });
     sendJson(res, 200, result);
     return true;
   }

@@ -125,6 +125,11 @@ export const adminApi = {
   },
   uploadTrack(file, meta, onProgress) { return uploadRequest(file, meta, onProgress); },
 
+  setLyrics(id, plain) {
+    return apiFetch(`/api/admin/tracks/${id}/lyrics`, { method: 'POST', body: { plain } });
+  },
+  clearLyrics(id) { return apiFetch(`/api/admin/tracks/${id}/lyrics`, { method: 'DELETE' }); },
+
   albums() { return apiFetch('/api/admin/albums'); },
   updateAlbum(id, patch) { return apiFetch(`/api/admin/albums/${id}`, { method: 'PATCH', body: patch }); },
   removeAlbum(id, deleteFiles = true) {
