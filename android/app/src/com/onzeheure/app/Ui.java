@@ -267,20 +267,37 @@ final class Ui {
             image.setTag(coverId);
             frame.addView(image, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            Api.cover(coverId, new Api.CoverCallback() {
-                @Override
-                public void onCover(android.graphics.Bitmap bitmap) {
-                    if (!coverId.equals(image.getTag())) return;
-                    image.setImageBitmap(bitmap);
-                    image.setVisibility(View.VISIBLE);
-                    letter.setVisibility(View.GONE);
-                }
-            });
+            loadArt(coverId, image, letter, 0);
         }
 
         int size = dp(context, sizeDp);
         frame.setLayoutParams(new LinearLayout.LayoutParams(size, size));
         return frame;
+    }
+
+    /** Charge la pochette ; en cas d'échec réseau passager, retente avant de s'en tenir aux initiales. */
+    private static void loadArt(final String coverId, final ImageView image, final TextView letter,
+                                final int attempt) {
+        Api.cover(coverId, new Api.CoverCallback() {
+            @Override
+            public void onCover(android.graphics.Bitmap bitmap) {
+                if (!coverId.equals(image.getTag())) return;
+                if (bitmap != null) {
+                    image.setImageBitmap(bitmap);
+                    image.setVisibility(View.VISIBLE);
+                    letter.setVisibility(View.GONE);
+                    return;
+                }
+                if (attempt < 2) {
+                    image.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            loadArt(coverId, image, letter, attempt + 1);
+                        }
+                    }, 1500L * (attempt + 1));
+                }
+            }
+        });
     }
 
     static View artFor(Context context, Library.Track track, int sizeDp, float radiusDp) {

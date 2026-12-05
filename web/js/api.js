@@ -110,7 +110,9 @@ export const Lib = {
   coverUrl(item) {
     if (!item || item.hasCover !== true) return null;
     const id = item.coverTrackId || item.id;
-    return id ? `/cover/${id}.jpg` : null;
+    if (!id) return null;
+    // La version change quand la pochette est remplacée : pas d'image figée en cache.
+    return `/cover/${id}.jpg${item.coverVersion ? `?v=${item.coverVersion}` : ''}`;
   },
 
   streamUrl(track) {

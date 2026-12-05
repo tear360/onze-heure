@@ -337,6 +337,7 @@ export function buildCollections(list, { musicDirs = [], extracted = 0 } = {}) {
         return (ta.disc - tb.disc) || (ta.trackNo - tb.trackNo) || ta.title.localeCompare(tb.title, 'fr');
       });
       album.coverTrackId = album.trackIds.find((id) => trackById.get(id).hasCover) || album.trackIds[0];
+      album.coverVersion = trackById.get(album.coverTrackId)?.coverVersion || 0;
       album.trackCount = album.trackIds.length;
       return album;
     })
@@ -346,6 +347,7 @@ export function buildCollections(list, { musicDirs = [], extracted = 0 } = {}) {
   for (const artist of artists) {
     const first = artist.trackIds.find((id) => trackById.get(id).hasCover);
     artist.coverTrackId = first || artist.trackIds[0];
+    artist.coverVersion = trackById.get(artist.coverTrackId)?.coverVersion || 0;
   }
 
   const genres = [...genreMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr'));

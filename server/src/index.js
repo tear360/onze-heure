@@ -116,6 +116,8 @@ let trackIndex = new Map();
 let scanning = false;
 let lastScanAt = 0;
 const gzipCache = new Map();
+// Pochettes en cours de récupération, pour éviter les requêtes en double.
+const coverLookups = new Set();
 
 // Corrections manuelles (titre, album, année…) appliquées après chaque scan :
 // les tags du fichier ne sont jamais réécrits, mais le serveur s'en souvient.
@@ -1105,6 +1107,15 @@ const requestHandler = async (req, res) => {
       const id = pathname.slice('/cover/'.length).replace(/\.[a-z0-9]+$/i, '');
       const cover = path.join(COVERS_DIR, `${id}.jpg`);
       if (!cover.startsWith(COVERS_DIR) || !fs.existsSync(cover)) {
+        // Pochette absente : on lance une récupération en arrière-plan pour que
+        // les nouvelles tentatives du client (web et app) la trouvent.
+        const track = trackIndex.get(id);
+        if (track && !coverLookups.has(id)) {
+          coverLookups.add(id);
+          enrichment.ensureCover(track)
+            .catch((error) => console.warn('[cover] récupération :', error.message))
+            .finally(() => coverLookups.delete(id));
+        }
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Pas de pochette');
         return;

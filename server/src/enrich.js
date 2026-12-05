@@ -123,6 +123,7 @@ export class Enrichment {
       if (first) {
         album.hasCover = true;
         album.coverTrackId = first;
+        album.coverVersion = byId.get(first)?.coverVersion || album.coverVersion || 0;
       }
     }
     for (const artist of this.library.artists || []) {
@@ -259,6 +260,8 @@ export class Enrichment {
         };
         track.hasCover = true;
         track.coverTrackId = track.id;
+        // Nouvelle version : le navigateur et l'app ne servent plus l'ancienne image.
+        track.coverVersion = Date.now();
         this.applyCovers();
         await this.save();
         return { ok: true, source: candidate.source };

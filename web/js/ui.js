@@ -15,7 +15,22 @@ export function artwork(item) {
   const url = Lib.coverUrl(item);
   if (!url) return letterArt(item);
   const img = el('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' });
-  img.addEventListener('error', () => img.replaceWith(letterArt(item)), { once: true });
+  // Le serveur peut télécharger la pochette juste après la première demande :
+  // quelques tentatives espacées évitent un trou définitif dans la grille.
+  const delays = [800, 2000, 4000];
+  let attempt = 0;
+  img.addEventListener('error', () => {
+    if (attempt < delays.length) {
+      const wait = delays[attempt];
+      attempt += 1;
+      window.setTimeout(() => {
+        if (!img.isConnected) return;
+        img.src = `${url}${url.includes('?') ? '&' : '?'}retry=${attempt}`;
+      }, wait);
+      return;
+    }
+    img.replaceWith(letterArt(item));
+  });
   return img;
 }
 

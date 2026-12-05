@@ -621,7 +621,10 @@ final class Api {
 
     /** Charge une pochette (mémoire → disque → réseau), callback sur le thread UI. */
     static void cover(final String id, final CoverCallback callback) {
-        if (id == null || id.isEmpty()) return;
+        if (id == null || id.isEmpty()) {
+            callback.onCover(null);
+            return;
+        }
         Bitmap cached = covers.get(id);
         if (cached != null) {
             callback.onCover(cached);
@@ -631,8 +634,8 @@ final class Api {
             @Override
             public void run() {
                 final Bitmap bitmap = loadCover(id);
-                if (bitmap == null) return;
-                covers.put(id, bitmap);
+                if (bitmap != null) covers.put(id, bitmap);
+                // Même en cas d'échec, l'appelant est prévenu : il peut retenter ou garder les initiales.
                 main.post(new Runnable() {
                     @Override
                     public void run() {
@@ -649,11 +652,25 @@ final class Api {
             Bitmap disk = BitmapFactory.decodeFile(file.getAbsolutePath());
             if (disk != null) return disk;
         }
+        String first = base;
+        String second = PRIMARY.equals(first) ? FALLBACK : PRIMARY;
+        for (String origin : new String[]{first, second}) {
+            Bitmap bitmap = downloadCover(origin, id, file);
+            if (bitmap != null) {
+                rememberBase(origin);
+                return bitmap;
+            }
+        }
+        return null;
+    }
+
+    private static Bitmap downloadCover(String origin, String id, File file) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(base + "/cover/" + id + ".jpg").openConnection();
+            connection = (HttpURLConnection) new URL(origin + "/cover/" + id + ".jpg").openConnection();
             connection.setConnectTimeout(TIMEOUT_CONNECT);
             connection.setReadTimeout(TIMEOUT_READ);
+            connection.setRequestProperty("User-Agent", "OnzeHeureApp/" + BuildInfo.VERSION_NAME);
             if (cookie != null && !cookie.isEmpty()) {
                 connection.setRequestProperty("Cookie", cookie);
             }
