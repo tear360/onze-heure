@@ -6,6 +6,7 @@ import { generateSecret, verifyTotp, otpauthUrl } from './totp.js';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
+const THEME_PATTERN = /^#[0-9a-f]{6}$/;
 const MIN_PASSWORD = 8;
 
 export function hashPassword(password) {
@@ -162,6 +163,27 @@ export class Auth {
     return clean;
   }
 
+  /** Thème personnel : deux couleurs #rrggbb, ou null pour le thème d'origine. */
+  async setTheme(userId, theme) {
+    const user = this.user(userId);
+    if (!user) throw new AuthError('Compte introuvable.', 404, 'not_found');
+
+    if (theme === null) {
+      user.theme = null;
+    } else {
+      const accent = String(theme?.accent || '').trim().toLowerCase();
+      const background = String(theme?.background || '').trim().toLowerCase();
+      if (!THEME_PATTERN.test(accent) || !THEME_PATTERN.test(background)) {
+        throw new AuthError('Choisis deux couleurs valides.', 400, 'theme');
+      }
+      user.theme = { accent, background };
+    }
+
+    user.updatedAt = now();
+    await this.save();
+    return user.theme;
+  }
+
   publicUser(user) {
     if (!user) return null;
     const state = accountState(user);
@@ -177,6 +199,7 @@ export class Auth {
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt || null,
       avatar: user.avatar || null,
+      theme: user.theme || null,
     };
   }
 
@@ -211,6 +234,7 @@ export class Auth {
       password: hashPassword(password),
       totp: { enabled: false, secret: null, pending: null, lastStep: null },
       library: [],
+      theme: null,
       createdAt: now(),
       lastLoginAt: null,
       updatedAt: now(),

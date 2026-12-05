@@ -595,6 +595,14 @@ async function handleAuthRoutes(req, res, pathname) {
     return true;
   }
 
+  if (pathname === '/api/auth/theme' && req.method === 'POST') {
+    const theme = body.reset
+      ? await auth.setTheme(user.id, null)
+      : await auth.setTheme(user.id, { accent: body.accent, background: body.background });
+    sendJson(res, 200, { user: auth.publicUser(auth.user(user.id)), theme });
+    return true;
+  }
+
   if (pathname === '/api/auth/password' && req.method === 'POST') {
     if (!verifyPassword(String(body.current || ''), user.password)) {
       throw new AuthError('Mot de passe actuel incorrect.', 400, 'current_password');

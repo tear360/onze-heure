@@ -24,21 +24,63 @@ import android.widget.Toast;
 /** Petites briques d'interface partagées par tous les écrans (thème sombre). */
 final class Ui {
 
-    static final int BG = 0xFF000000;
-    static final int SURFACE = 0xFF121212;
-    static final int RAISED = 0xFF1C1C1C;
-    static final int LINE = 0xFF2A2A2A;
-    static final int TEXT = 0xFFFFFFFF;
-    static final int MUTED = 0xFFB3B3B3;
-    static final int FAINT = 0xFF7D7D7D;
-    static final int ACCENT = 0xFF1ED760;
-    static final int ACCENT_SOFT = 0xFF16281C;
-    static final int ACCENT_INK = 0xFF04170A;
+    static int BG = 0xFF000000;
+    static int SURFACE = 0xFF121212;
+    static int RAISED = 0xFF1C1C1C;
+    static int LINE = 0xFF2A2A2A;
+    static int TEXT = 0xFFFFFFFF;
+    static int MUTED = 0xFFB3B3B3;
+    static int FAINT = 0xFF7D7D7D;
+    static int ACCENT = 0xFF1ED760;
+    static int ACCENT_SOFT = 0xFF16281C;
+    static int ACCENT_TINT = 0xFF1B2420;
+    static int ACCENT_INK = 0xFF04170A;
     static final int DANGER = 0xFFE5484D;
     static final int OK = 0xFF3DD68C;
     static final int WARN = 0xFFF5A524;
 
     private Ui() {
+    }
+
+    /**
+     * Applique les deux couleurs du thème personnel et en déduit toutes les
+     * nuances (surfaces, traits, texte) pour rester lisible sur fond clair ou sombre.
+     */
+    static void theme(int accent, int background) {
+        ACCENT = accent;
+        BG = background;
+        boolean light = luminance(background) > 0.5f;
+        int towards = light ? 0xFF000000 : 0xFFFFFFFF;
+        ACCENT_INK = luminance(accent) > 0.35f ? 0xFF0B0B0B : 0xFFFFFFFF;
+        ACCENT_SOFT = mix(background, accent, 0.16f);
+        ACCENT_TINT = mix(background, accent, 0.12f);
+        SURFACE = mix(background, towards, 0.07f);
+        RAISED = mix(background, towards, 0.11f);
+        LINE = mix(background, towards, 0.16f);
+        TEXT = light ? 0xFF0B0B0B : 0xFFFFFFFF;
+        MUTED = light ? 0xFF4A4A4A : 0xFFB3B3B3;
+        FAINT = light ? 0xFF6B6B6B : 0xFF7D7D7D;
+    }
+
+    /** Mélange deux couleurs opaques (ratio 0 = base, 1 = cible). */
+    static int mix(int base, int target, float ratio) {
+        float inverse = 1f - ratio;
+        int red = Math.round(((base >> 16) & 0xFF) * inverse + ((target >> 16) & 0xFF) * ratio);
+        int green = Math.round(((base >> 8) & 0xFF) * inverse + ((target >> 8) & 0xFF) * ratio);
+        int blue = Math.round((base & 0xFF) * inverse + (target & 0xFF) * ratio);
+        return 0xFF000000 | (red << 16) | (green << 8) | blue;
+    }
+
+    /** Luminance relative (0 = noir, 1 = blanc). */
+    static float luminance(int color) {
+        double red = linear(((color >> 16) & 0xFF) / 255.0);
+        double green = linear(((color >> 8) & 0xFF) / 255.0);
+        double blue = linear((color & 0xFF) / 255.0);
+        return (float) (0.2126 * red + 0.7152 * green + 0.0722 * blue);
+    }
+
+    private static double linear(double channel) {
+        return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
     }
 
     static int dp(Context context, float value) {

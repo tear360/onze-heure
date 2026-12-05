@@ -5,6 +5,7 @@ import { store } from './store.js';
 import { player } from './player.js';
 import { artwork, openMenu, promptModal, toast } from './ui.js';
 import { offline } from './offline.js';
+import { applyTheme, cachedTheme } from './theme.js';
 import * as views from './views.js';
 
 const dom = {
@@ -43,6 +44,9 @@ const dom = {
   avatar: document.getElementById('avatar'),
   accountName: document.getElementById('accountName'),
 };
+
+/* Dernier thème connu : peint avant même la réponse du serveur. */
+applyTheme(cachedTheme());
 
 /* ------------------------------------------------------------------ route -- */
 
@@ -165,6 +169,7 @@ async function boot() {
       return;
     }
     session.set(me.user);
+    applyTheme(me.user.theme, { persist: true });
   } catch {
     // Serveur injoignable : on reprend le dernier compte et le catalogue local.
     if (!session.restore() || !Lib.loadFromCache()) {

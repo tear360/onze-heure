@@ -6,6 +6,7 @@ import { offline, formatBytes } from './offline.js';
 import { session, authApi, adminApi } from './auth.js';
 import { store } from './store.js';
 import { player } from './player.js';
+import { DEFAULT_THEME, applyTheme, normalizeTheme } from './theme.js';
 import {
   albumCard, artistCard, confirmModal, emptyState, mosaicCover, openMenu, openModal, pageHead,
   playlistCard, promptModal, sectionEntry, skeletonGrid, skeletonList, tabs, toast, trackCard,
@@ -589,20 +590,23 @@ export function playlistView(id) {
 export function settingsView(params) {
   const user = session.user;
   const requested = params.get('tab') || 'profile';
-  const available = ['profile', 'security', ...(user.role === 'admin' ? ['accounts'] : [])];
+  const available = ['profile', 'appearance', 'security', ...(user.role === 'admin' ? ['accounts'] : [])];
   const active = available.includes(requested) ? requested : 'profile';
 
   const items = [
     { id: 'profile', label: 'Profil' },
+    { id: 'appearance', label: 'Apparence' },
     { id: 'security', label: 'Sécurité' },
     ...(user.role === 'admin' ? [{ id: 'accounts', label: 'Comptes' }] : []),
   ];
 
   const body = active === 'security'
     ? securityPanel(user)
-    : active === 'accounts' && user.role === 'admin'
-      ? accountsPanel(user)
-      : profilePanel(user);
+    : active === 'appearance'
+      ? appearancePanel(user)
+      : active === 'accounts' && user.role === 'admin'
+        ? accountsPanel(user)
+        : profilePanel(user);
 
   return el('div', { class: 'page' },
     el('header', { class: 'page-intro' },
@@ -749,6 +753,87 @@ function profilePanel(user) {
       el('div', { class: 'photo-row' }, photoPreview, photoActions)),
     panel('Profil', 'Ton nom s’affiche dans l’application et dans la barre latérale.', form),
     panel('Informations du compte', null, info),
+  );
+}
+
+function appearancePanel(user) {
+  const current = normalizeTheme(user.theme) || DEFAULT_THEME;
+
+  const accentInput = el('input', {
+    class: 'color-input',
+    type: 'color',
+    value: current.accent,
+    'aria-label': 'Couleur principale',
+  });
+  const backgroundInput = el('input', {
+    class: 'color-input',
+    type: 'color',
+    value: current.background,
+    'aria-label': 'Couleur de fond',
+  });
+  const accentValue = el('span', { class: 'color-value', text: current.accent });
+  const backgroundValue = el('span', { class: 'color-value', text: current.background });
+
+  function draft() {
+    return { accent: accentInput.value, background: backgroundInput.value };
+  }
+
+  /** Aperçu immédiat : le thème s'applique à toute l'application pendant le réglage. */
+  function preview() {
+    const theme = normalizeTheme(draft()) || DEFAULT_THEME;
+    applyTheme(theme);
+    accentValue.textContent = theme.accent;
+    backgroundValue.textContent = theme.background;
+  }
+
+  accentInput.addEventListener('input', preview);
+  backgroundInput.addEventListener('input', preview);
+
+  const form = el('form', {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const theme = draft();
+      try {
+        await authApi.setTheme(theme);
+        applyTheme(theme, { persist: true });
+        toast('Thème enregistré');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    },
+  },
+  el('div', { class: 'theme-fields' },
+    el('label', { class: 'field' },
+      el('span', { class: 'field-label', text: 'Couleur principale' }),
+      el('div', { class: 'color-row' }, accentInput, accentValue),
+      el('span', { class: 'field-hint', text: 'Boutons, icônes actives et accents.' })),
+    el('label', { class: 'field' },
+      el('span', { class: 'field-label', text: 'Couleur de fond' }),
+      el('div', { class: 'color-row' }, backgroundInput, backgroundValue),
+      el('span', { class: 'field-hint', text: 'Fond de l’application et des surfaces.' })),
+  ),
+  el('div', { class: 'theme-actions' },
+    el('button', { class: 'btn btn-primary', type: 'submit', text: 'Enregistrer le thème' }),
+    el('button', {
+      class: 'btn btn-ghost',
+      type: 'button',
+      text: 'Revenir au thème d’origine',
+      onclick: async () => {
+        try {
+          await authApi.setTheme(null);
+          applyTheme(DEFAULT_THEME, { persist: true });
+          toast('Thème d’origine rétabli');
+          refresh();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      },
+    }),
+  ),
+  );
+
+  return el('div', { class: 'section' },
+    panel('Thème personnel', 'Deux couleurs : la couleur principale et la couleur de fond. L’aperçu s’applique tout de suite, l’enregistrement le garde pour ce compte.', form),
   );
 }
 

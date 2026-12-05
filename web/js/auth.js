@@ -66,6 +66,16 @@ export const authApi = {
     return data.user;
   },
 
+  /** Thème personnel ; `null` rétablit le thème d'origine. */
+  async setTheme(theme) {
+    const data = await apiFetch('/api/auth/theme', {
+      method: 'POST',
+      body: theme ? { accent: theme.accent, background: theme.background } : { reset: true },
+    });
+    session.set(data.user);
+    return data.user;
+  },
+
   changePassword(current, password) {
     return apiFetch('/api/auth/password', { method: 'POST', body: { current, password } });
   },

@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -24,7 +25,7 @@ import org.json.JSONObject;
 final class SettingsScreen implements MainActivity.Screen {
 
     private static final int PICK_AVATAR = 4310;
-    private static final String[] TAB_LABELS = {"Profil", "Sécurité", "Application"};
+    private static final String[] TAB_LABELS = {"Profil", "Apparence", "Sécurité", "Application"};
 
     private final MainActivity host;
     private LinearLayout page;
@@ -61,6 +62,7 @@ final class SettingsScreen implements MainActivity.Screen {
                 try {
                     JSONObject response = Api.me();
                     user = response.optJSONObject("user");
+                    syncTheme();
                 } catch (Exception failure) {
                     error = failure.getMessage();
                 }
@@ -90,8 +92,10 @@ final class SettingsScreen implements MainActivity.Screen {
         page.addView(Ui.spacer(host, 14));
 
         if (tab == 1) {
-            page.addView(securitySection());
+            page.addView(appearanceSection());
         } else if (tab == 2) {
+            page.addView(securitySection());
+        } else if (tab == 3) {
             page.addView(appSection());
         } else {
             page.addView(profileSection());
@@ -110,7 +114,7 @@ final class SettingsScreen implements MainActivity.Screen {
 
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int index = i;
-            TextView button = Ui.text(host, TAB_LABELS[i], 13, Ui.MUTED, true);
+            TextView button = Ui.text(host, TAB_LABELS[i], 12, Ui.MUTED, true);
             button.setGravity(Gravity.CENTER);
             button.setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8));
             button.setOnClickListener(new View.OnClickListener() {
@@ -561,6 +565,205 @@ final class SettingsScreen implements MainActivity.Screen {
                                 });
                             }
                         }, "settings-avatar-delete").start();
+                    }
+                });
+    }
+
+    /* ---------------------------------------------------------------- thème -- */
+
+    private static final String[] SWATCHES = {
+            "#1ed760", "#3b82f6", "#8b5cf6", "#ec4899", "#f97316",
+            "#ef4444", "#eab308", "#14b8a6", "#ffffff", "#000000",
+    };
+
+    /** Reprend le thème du compte s’il a été changé sur un autre appareil. */
+    private void syncTheme() {
+        if (user == null) return;
+        String[] colors = Theme.parse(user.optJSONObject("theme"));
+        if (colors == null) return;
+        if (colors[0].equals(Theme.accentHex()) && colors[1].equals(Theme.backgroundHex())) return;
+        Theme.save(colors[0], colors[1]);
+        host.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                host.applyUiTheme();
+            }
+        });
+    }
+
+    private View appearanceSection() {
+        LinearLayout panel = panel("Thème personnel");
+        panel.addView(Ui.text(host, "Choisis deux couleurs : la couleur principale (boutons, icônes actives) "
+                + "et la couleur de fond de l’application.", 12.5f, Ui.MUTED, false));
+        panel.addView(Ui.spacer(host, 14));
+
+        panel.addView(colorRow("Couleur principale", Theme.accentHex(), new Runnable() {
+            @Override
+            public void run() {
+                pickColor(false);
+            }
+        }));
+        panel.addView(Ui.spacer(host, 10));
+        panel.addView(colorRow("Couleur de fond", Theme.backgroundHex(), new Runnable() {
+            @Override
+            public void run() {
+                pickColor(true);
+            }
+        }));
+        panel.addView(Ui.spacer(host, 14));
+        panel.addView(Ui.ghostButton(host, "Revenir au thème d’origine", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmResetTheme();
+            }
+        }));
+        return panel;
+    }
+
+    private View colorRow(String label, String value, final Runnable action) {
+        LinearLayout row = Ui.horizontal(host);
+        row.setBackground(Ui.ripple(Ui.RAISED, 12, host));
+        row.setPadding(Ui.dp(host, 12), Ui.dp(host, 10), Ui.dp(host, 12), Ui.dp(host, 10));
+
+        GradientDrawable swatchShape = Ui.shape(Color.parseColor(value), 8, host);
+        swatchShape.setStroke(Math.max(1, Ui.dp(host, 0.8f)), Ui.LINE);
+        View swatch = new View(host);
+        swatch.setBackground(swatchShape);
+        row.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(host, 26), Ui.dp(host, 26)));
+
+        TextView name = Ui.text(host, label, 13.5f, Ui.TEXT, true);
+        name.setPadding(Ui.dp(host, 12), 0, 0, 0);
+        row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.text(host, value.toUpperCase(java.util.Locale.FRANCE), 12, Ui.MUTED, false));
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                action.run();
+            }
+        });
+        return row;
+    }
+
+    private void pickColor(final boolean background) {
+        final String initial = background ? Theme.backgroundHex() : Theme.accentHex();
+
+        LinearLayout card = Dialogs.card(host);
+        card.addView(Ui.text(host, background ? "Couleur de fond" : "Couleur principale", 16, Ui.TEXT, true));
+        card.addView(Ui.spacer(host, 6));
+        card.addView(Ui.text(host, "Choisis une couleur ou saisis son code hexadécimal.",
+                12.5f, Ui.MUTED, false));
+        card.addView(Ui.spacer(host, 14));
+
+        final EditText hex = Ui.edit(host, "#1ED760");
+        hex.setText(initial.toUpperCase(java.util.Locale.FRANCE));
+
+        final View preview = new View(host);
+        preview.setBackground(colorPreview(initial));
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
+                Ui.dp(host, 40), Ui.dp(host, 40));
+        previewParams.rightMargin = Ui.dp(host, 10);
+        LinearLayout fieldRow = Ui.horizontal(host);
+        fieldRow.addView(preview, previewParams);
+        fieldRow.addView(hex, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(fieldRow);
+        card.addView(Ui.spacer(host, 14));
+
+        for (int line = 0; line * 5 < SWATCHES.length; line++) {
+            LinearLayout row = Ui.horizontal(host);
+            for (int index = line * 5; index < Math.min(SWATCHES.length, line * 5 + 5); index++) {
+                final String value = SWATCHES[index];
+                View dot = new View(host);
+                dot.setBackground(colorPreview(value));
+                dot.setContentDescription(value);
+                dot.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        hex.setText(value.toUpperCase(java.util.Locale.FRANCE));
+                        preview.setBackground(colorPreview(value));
+                    }
+                });
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(host, 34), 1f);
+                params.setMargins(Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 4));
+                row.addView(dot, params);
+            }
+            card.addView(row);
+        }
+
+        final android.app.Dialog dialog = Dialogs.base(host, card);
+        LinearLayout actions = Ui.horizontal(host);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(0, Ui.dp(host, 14), 0, 0);
+        actions.addView(Ui.ghostButton(host, "Annuler", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        }));
+        TextView apply = Ui.primaryButton(host, "Appliquer", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String value = Theme.normalize(Ui.textOf(hex), null);
+                if (value == null) {
+                    Ui.toast(host, "Code couleur invalide (exemple : #1ED760)");
+                    return;
+                }
+                dialog.dismiss();
+                if (background) saveTheme(Theme.accentHex(), value);
+                else saveTheme(value, Theme.backgroundHex());
+            }
+        });
+        LinearLayout.LayoutParams applyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        applyParams.leftMargin = Ui.dp(host, 8);
+        actions.addView(apply, applyParams);
+        card.addView(actions);
+        dialog.show();
+    }
+
+    private GradientDrawable colorPreview(String value) {
+        GradientDrawable shape = Ui.shape(
+                Color.parseColor(Theme.normalize(value, Theme.DEFAULT_ACCENT)), 8, host);
+        shape.setStroke(Math.max(1, Ui.dp(host, 0.8f)), Ui.LINE);
+        return shape;
+    }
+
+    /** Applique le thème sur l’appareil, puis l’enregistre sur le compte. */
+    private void saveTheme(final String accent, final String background) {
+        Theme.save(accent, background);
+        host.applyUiTheme();
+        render();
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String message = null;
+                try {
+                    Api.setTheme(accent, background);
+                } catch (Exception failure) {
+                    message = failure.getMessage();
+                }
+                final String errorMessage = message;
+                host.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (errorMessage != null) {
+                            Ui.toast(host, "Thème appliqué ici, mais pas enregistré : " + errorMessage);
+                        } else {
+                            Ui.toast(host, "Thème enregistré");
+                        }
+                    }
+                });
+            }
+        }, "settings-theme").start();
+    }
+
+    private void confirmResetTheme() {
+        Dialogs.confirm(host, "Thème d’origine", "Revenir au vert et au noir d’origine ?",
+                "Rétablir", false, new Runnable() {
+                    @Override
+                    public void run() {
+                        saveTheme(null, null);
                     }
                 });
     }

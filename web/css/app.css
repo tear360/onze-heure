@@ -38,6 +38,11 @@
   --accent-soft: rgba(30, 215, 96, 0.14);
   --accent-line: rgba(30, 215, 96, 0.5);
   --accent-ink: #04170a;
+  --accent-glow: rgba(30, 215, 96, 0.18);
+  --accent-glow-soft: rgba(30, 215, 96, 0.06);
+  --accent-glow-strong: rgba(30, 215, 96, 0.55);
+  --accent-selection: rgba(30, 215, 96, 0.3);
+  --accent-tint: #16281c;
 
   /* États */
   --danger: #f15a6b;
@@ -89,8 +94,8 @@ html, body { height: 100%; }
 body {
   margin: 0;
   background:
-    radial-gradient(120% 55% at 50% -12%, rgba(30, 215, 96, 0.18), transparent 62%),
-    radial-gradient(70% 45% at 100% 0%, rgba(30, 215, 96, 0.06), transparent 70%),
+    radial-gradient(120% 55% at 50% -12%, var(--accent-glow), transparent 62%),
+    radial-gradient(70% 45% at 100% 0%, var(--accent-glow-soft), transparent 70%),
     var(--bg);
   color: var(--fg);
   font-family: var(--font);
@@ -110,7 +115,7 @@ img { display: block; max-width: 100%; }
 input, select, textarea { font: inherit; color: inherit; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-::selection { background: rgba(30, 215, 96, 0.3); }
+::selection { background: var(--accent-selection); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
 :focus:not(:focus-visible) { outline: none; }
 
@@ -520,7 +525,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 8px 20px -8px rgba(30, 215, 96, 0.55);
+  box-shadow: 0 8px 20px -8px var(--accent-glow-strong);
   transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .play-fab svg { width: 19px; height: 19px; }
@@ -974,7 +979,7 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
   gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-5);
   border-radius: var(--r-md);
-  background: linear-gradient(100deg, rgba(30, 215, 96, 0.14), #161616 55%);
+  background: linear-gradient(100deg, var(--accent-soft), var(--surface) 55%);
 }
 .mix-icon {
   display: grid;
@@ -1491,8 +1496,8 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
 .login-page {
   overflow: auto;
   background:
-    radial-gradient(70% 55% at 50% 0%, rgba(30, 215, 96, 0.16), transparent 62%),
-    #000;
+    radial-gradient(70% 55% at 50% 0%, var(--accent-glow), transparent 62%),
+    var(--bg);
 }
 
 .login-wrap {
@@ -1682,4 +1687,32 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
     transition-duration: 0.01ms !important;
   }
   .view { scroll-behavior: auto; }
+}
+
+/* --------------------------------------------------------- thème personnel -- */
+
+.theme-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.color-row { display: flex; align-items: center; gap: var(--sp-3); }
+.color-input {
+  width: 56px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-input);
+  cursor: pointer;
+}
+.color-input::-webkit-color-swatch-wrapper { padding: 4px; }
+.color-input::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.color-input::-moz-color-swatch { border: 0; border-radius: 5px; }
+.color-value {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+}
+.theme-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
+
+@media (max-width: 640px) {
+  .theme-fields { grid-template-columns: 1fr; }
 }

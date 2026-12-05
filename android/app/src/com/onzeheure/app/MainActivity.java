@@ -50,6 +50,7 @@ public class MainActivity extends Activity implements Player.Listener {
 
     private Library library;
     private Player player;
+    private View rootView;
     private FrameLayout content;
     private TextView headerTitle;
     private Avatar headerAvatar;
@@ -103,6 +104,7 @@ public class MainActivity extends Activity implements Player.Listener {
         LinearLayout root = Ui.vertical(this);
         root.setBackgroundColor(Ui.BG);
         root.setFitsSystemWindows(true);
+        rootView = root;
 
         root.addView(buildHeader());
 
@@ -154,7 +156,7 @@ public class MainActivity extends Activity implements Player.Listener {
 
     private View buildMiniPlayer() {
         miniPlayer = Ui.horizontal(this);
-        miniPlayer.setBackground(Ui.ripple(0xFF1B2420, 14, this));
+        miniPlayer.setBackground(Ui.ripple(Ui.ACCENT_TINT, 14, this));
         miniPlayer.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
         LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -303,6 +305,16 @@ public class MainActivity extends Activity implements Player.Listener {
 
     void refresh() {
         render();
+    }
+
+    /** Recolore la coquille et les barres système après un changement de thème. */
+    void applyUiTheme() {
+        if (rootView != null) rootView.setBackgroundColor(Ui.BG);
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+        if (navRow != null) navRow.setBackgroundColor(Ui.BG);
+        if (miniPlayer != null) miniPlayer.setBackground(Ui.ripple(Ui.ACCENT_TINT, 14, this));
+        if (headerTitle != null) headerTitle.setTextColor(Ui.TEXT);
     }
 
     void refreshAccount() {

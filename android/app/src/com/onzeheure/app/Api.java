@@ -84,6 +84,9 @@ final class Api {
         userName = prefs.getString("user", null);
         userId = prefs.getString("userId", null);
         avatarVersion = prefs.getString("avatar", null);
+        // Thème du compte gardé sur l'appareil : appliqué avant de construire l'interface.
+        Theme.init(context);
+        Theme.applyLocal();
     }
 
     static String base() {
@@ -150,6 +153,8 @@ final class Api {
         if (user == null) return;
         rememberUser(user.optString("name", userName), user.optString("id", userId));
         rememberAvatar(user.isNull("avatar") ? null : user.optString("avatar", null));
+        String[] theme = Theme.parse(user.optJSONObject("theme"));
+        if (theme != null) Theme.remember(theme[0], theme[1]);
     }
 
     static void clearSession() {
@@ -297,6 +302,14 @@ final class Api {
         JSONObject user = response.optJSONObject("user");
         if (user != null) rememberUser(user.optString("name", name), user.optString("id"));
         return user;
+    }
+
+    /** Thème personnel ; un fond null rétablit le thème d'origine. */
+    static JSONObject setTheme(String accent, String background) throws Failure, IOException {
+        JSONObject payload = background == null
+                ? body("reset", true)
+                : body("accent", accent, "background", background);
+        return request("POST", "/api/auth/theme", payload);
     }
 
     static void changePassword(String current, String next) throws Failure, IOException {
